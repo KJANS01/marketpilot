@@ -29,14 +29,18 @@ TTL values are centralized in `shared/marketDataConfig.js`. Backend cache entrie
 
 ## Local development
 
-Provide the following in the server environment (not Vite):
+For local development, provide the following in the server environment (not Vite):
 
 - `FINNHUB_API_KEY`
 - `ALPACA_API_KEY`
 - `ALPACA_SECRET_KEY`
 - `SEC_CONTACT_EMAIL` (server-side EDGAR User-Agent contact; no SEC API key is used)
 
-`npm run dev` starts the API on `127.0.0.1:3001` and Vite on port 5173, with Vite proxying `/api` to the backend. The backend can also run independently with `node server/index.js`; when deploying, route `/api` to that server and serve the Vite build separately. `.env` files remain ignored by Git.
+`npm run dev` starts the API on `127.0.0.1:3001` and Vite on port 5173, with Vite proxying `/api` to the backend. The backend can also run independently with `node server/index.js`. `.env` files remain ignored by Git.
+
+On Vercel, the Vite build is served as static files and `api/[...path].js` forwards every `/api/...` request to the existing `server/marketApi.js` HTTP handler. Configure `FINNHUB_API_KEY`, `ALPACA_API_KEY`, `ALPACA_SECRET_KEY`, and `SEC_CONTACT_EMAIL` as server-side environment variables. Configure `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` for the frontend if Supabase is enabled; these two values are public client configuration. No provider credentials or other Supabase variables are exposed to the Vite bundle. Optional frontend flags are `VITE_MARKET_DATA_PROVIDER` and `VITE_STOCK_UNIVERSE_ENABLED`.
+
+Vercel function memory is per-instance and temporary. The API's market-data cache and in-flight request deduplication are opportunistic and may be lost between invocations or differ across instances. Provider rate-limit/backoff counters and the SEC request scheduler are likewise instance-local; enforcing provider quotas globally across scaled functions requires shared rate-limit/scheduler state. Screening sessions and their generated pages are also held in memory; reliable session continuation, cancellation, and page retrieval across function instances or cold starts require persistent shared storage. The existing behavior is retained without treating any in-memory state as durable.
 
 `VITE_MARKET_DATA_PROVIDER=mock` is an explicit development/test-only option. Otherwise Finnhub remains the browser service facade for all MarketPilot API operations, including the Alpaca-backed historical endpoint. Unknown provider values disable data rather than silently selecting demo data. Missing fundamentals remain unavailable/N/A. Technical indicators (RSI 14, SMA 20/50/200, EMA 12/26, MACD, 20-period average volume, relative volume, and trend context) are calculated locally from Alpaca candles.
 
