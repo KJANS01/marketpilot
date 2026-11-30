@@ -56,14 +56,14 @@ export function analyzeMarket({ quote, fundamentals, indicators } = {}) {
 
   if (!isNumber(price)) {
     return {
-      signal: null,
+      signal: 'INSUFFICIENT DATA',
       score: null,
       influencingFactors: [],
       bullishFactors,
       bearishFactors,
       risks: ['A quote is unavailable, so no signal can be calculated.'],
       thingsToWatch,
-      explanation: 'MarketPilot needs a valid quote before it can evaluate the demo rules.',
+      explanation: 'MarketPilot needs a valid provider quote before it can evaluate its rules.',
     }
   }
 
@@ -132,15 +132,15 @@ export function analyzeMarket({ quote, fundamentals, indicators } = {}) {
     thingsToWatch.push('Not enough historical observations are available to calculate the 200-period average.')
   }
   if (scoreFactors.length < 2) {
-    thingsToWatch.push('Few directional checks are available; the signal is intentionally kept neutral.')
+    thingsToWatch.push('Fewer than two directional checks are available; there is not enough evidence for a reliable signal.')
   }
 
   const score = scoreFactors.reduce((total, item) => total + item.score, 0)
-  const signal = scoreFactors.length === 0 ? null
+  const signal = scoreFactors.length < 2 ? 'INSUFFICIENT DATA'
     : score >= 2 ? 'Bullish' : score <= -2 ? 'Bearish' : 'Neutral'
 
-  if (risks.length === 0) risks.push('No rule-based risk flag was triggered by the available demo fields; this is not a complete risk assessment.')
-  if (thingsToWatch.length === 0) thingsToWatch.push('No additional watch item was triggered by the currently available demo fields.')
+  if (risks.length === 0) risks.push('No rule-based risk flag was triggered by the available fields; this is not a complete risk assessment.')
+  if (thingsToWatch.length === 0) thingsToWatch.push('No additional watch item was triggered by the currently available fields.')
 
   return {
     signal,
@@ -151,7 +151,9 @@ export function analyzeMarket({ quote, fundamentals, indicators } = {}) {
     risks,
     thingsToWatch,
     explanation: signal
-      ? `The ${signal.toLowerCase()} label comes from ${scoreFactors.length} available rule checks (score ${score}). Missing fields are excluded; it is not a prediction.`
+      ? signal === 'INSUFFICIENT DATA'
+        ? `Only ${scoreFactors.length} directional rule checks were available; MarketPilot requires at least two. Missing fields are not treated as neutral evidence.`
+        : `The ${signal.toLowerCase()} label comes from ${scoreFactors.length} available rule checks (score ${score}). Missing fields are excluded; it is not a prediction.`
       : 'No directional factors were available to calculate a signal. Missing fields are not treated as neutral evidence.',
   }
 }

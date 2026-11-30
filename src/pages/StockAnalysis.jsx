@@ -86,13 +86,16 @@ function errorText(error) {
   return error?.message || 'Market data could not be loaded.'
 }
 
-function dataBadge(metadata) {
+function dataBadge(metadata, marketStatus) {
   if (metadata?.provider === 'mock') return { label: 'DEMO DATA', className: 'demo' }
+  if (metadata?.stale === true) return { label: 'STALE DATA', className: 'stale' }
+  if (marketStatus === 'closed') return { label: 'MARKET CLOSED', className: 'unknown' }
   if (metadata?.isRealtime === true) return { label: 'REAL-TIME', className: 'realtime' }
   if (metadata?.isDelayed === true && Number.isFinite(metadata.delayMinutes)) {
     return { label: `DELAYED ${metadata.delayMinutes} MIN`, className: 'delayed' }
   }
   if (metadata?.isDelayed === true) return { label: 'DELAYED DATA', className: 'delayed' }
+  if (metadata?.provider === 'finnhub') return { label: 'FINNHUB · TIMING UNVERIFIED', className: 'unknown' }
   return { label: 'DATA STATUS UNKNOWN', className: 'unknown' }
 }
 
@@ -124,7 +127,7 @@ function DataState({ title, message, action, onAction }) {
   )
 }
 
-function PriceChart({ candles, range, onRangeChange, loading, error, currency }) {
+function PriceChart({ candles, range, onRangeChange, loading, error, currency, stale }) {
   const chart = useMemo(() => {
     if (!Array.isArray(candles) || candles.length === 0) return null
     const closes = candles    .map((candle) => candle?.close).filter(Number.isFinite)
@@ -169,6 +172,7 @@ function PriceChart({ candles, range, onRangeChange, loading, error, currency })
         <div className="stock-chart-state" role="status">No historical data is available for this range.</div>
       ) : (
         <>
+          {stale && <p className="stock-inline-warning" role="status">Showing cached historical data; the latest refresh failed.</p>}
           <div className="stock-price-chart">
             <div className="stock-chart-y-axis"><span>{formatMoney(chart.high, currency)}</span><span>{formatMoney((chart.high + chart.low) / 2, currency)}</span><span>{formatMoney(chart.low, currency)}</span></div>
             <svg viewBox="0 0 1000 260" preserveAspectRatio="none" role="img" aria-label={`Price plot with ${candles.length} points`}>
@@ -267,7 +271,7 @@ function AnalysisPanel({ analysis }) {
     <section className="stock-section">
       <SectionHeading title="MarketPilot analysis" note="Transparent rules applied to available data; no prediction." />
       <div className="stock-signal-banner">
-        <div className={`stock-signal-value ${(analysis.signal || 'unavailable').toLowerCase()}`}>
+        <div className={`stock-signal-value ${(analysis.signal || 'unavailable').toLowerCase().replaceAll(' ', '-')}`}>
           <span>Overall signal</span><strong>{analysis.signal || 'Unavailable'}</strong>
         </div>
         <p>This signal summarizes available rules; it is not a forecast or recommendation.</p>
@@ -333,8 +337,9 @@ function NewsSection({ news, metadata, error }) {
   const isDemo = metadata?.provider === 'mock'
   return (
     <section className="stock-section">
-      <SectionHeading title="Recent news" note={isDemo ? 'DEMO NEWS' : 'Company news from configured provider'} />
+      <SectionHeading title="Recent news" note={isDemo ? 'DEMO NEWS' : 'Finnhub company news'} />
       {error && <p className="stock-inline-warning" role="status">{errorText(error)}</p>}
+      {metadata?.stale && <p className="stock-inline-warning" role="status">Showing cached news; the latest refresh failed.</p>}
       {news?.length ? (
         <div className="stock-news-grid">
           {news.map((item) => (
@@ -439,6 +444,7 @@ function StockAnalysis({ watchlist, onToggleWatchlist }) {
         key: `${symbol}:${range}:${retryCount}`,
         chartError: getFailure(chartResult),
         candles: chartResult.status === 'fulfilled' && Array.isArray(chartResult.value?.data) ? chartResult.value.data : [],
+        chartStale: chartResult.status === 'fulfilled' && chartResult.value?.metadata?.stale === true,
         indicatorError: getFailure(indicatorResult),
         indicatorCandles: indicatorResult.status === 'fulfilled' && Array.isArray(indicatorResult.value?.data) ? indicatorResult.value.data : [],
       })
@@ -458,6 +464,7 @@ function StockAnalysis({ watchlist, onToggleWatchlist }) {
   const chartLoading = !activeHistoryResult
   const indicatorCandles = activeHistoryResult?.indicatorCandles ?? EMPTY_ARRAY
   const indicatorError = activeHistoryResult?.indicatorError
+  const chartStale = activeHistoryResult?.chartStale === true
   const activeSearchResult = searchResult?.query === searchValue.trim() ? searchResult : null
   const suggestions = activeSearchResult?.items ?? []
   const searchError = activeSearchResult?.error
@@ -472,6 +479,7 @@ function StockAnalysis({ watchlist, onToggleWatchlist }) {
   const quoteMetadata = stockData?.quote?.metadata
   const currency = quoteMetadata?.currency || 'USD'
   const metadata = quoteMetadata
+  const marketStatus = stockData?.marketStatus?.data?.status || metadata?.marketStatus || 'unknown'
   const indicators = useMemo(() => calculateTechnicalIndicators(indicatorCandles), [indicatorCandles])
   const technicalReadings = useMemo(() => buildTechnicalReadings(quote, indicators), [quote, indicators])
   const analysis = useMemo(() => analyzeMarket({ quote, fundamentals, indicators }), [quote, fundamentals, indicators])
@@ -525,13 +533,20 @@ function StockAnalysis({ watchlist, onToggleWatchlist }) {
     )
   }
 
-  const badge = dataBadge(metadata)
-  const marketStatus = stockData?.marketStatus?.data?.status || metadata?.marketStatus || 'unknown'
+  const badge = dataBadge(metadata, marketStatus)
   const marketStatusLabel = marketStatus === 'open' ? 'Market open' : marketStatus === 'closed' ? 'Market closed' : 'Market status unavailable'
+  const staleSections = [
+    stockData?.quote,
+    stockData?.profile,
+    stockData?.fundamentals,
+    stockData?.earnings,
+    stockData?.news,
+    stockData?.marketStatus,
+  ].filter((result) => result?.metadata?.stale).length
 
   return (
     <div className="stock-analysis">
-      <div className="stock-demo-banner"><span className={`stock-data-badge ${badge.className}`}>{badge.label}</span><span>{metadata?.provider === 'mock' ? 'Illustrative sample values only — not live prices or current financial information.' : 'Market data shown according to the provider status; verify timestamps before use.'}</span></div>
+      <div className="stock-demo-banner"><span className={`stock-data-badge ${badge.className}`}>{badge.label}</span><span>{metadata?.provider === 'mock' ? 'Illustrative sample values only — not live prices or current financial information.' : staleSections ? `${staleSections} data request(s) are using cached values because refresh failed.` : 'Finnhub data is shown with provider timestamps; quote timing is not established by this feed.'}</span></div>
       <header className="stock-analysis-intro">
         <div><p className="eyebrow">RESEARCH WORKSPACE</p><h1>Stock Analysis</h1><p className="heading-subtitle">A closer look at company fundamentals, price history and market context.</p></div>
         <form className="stock-symbol-search" onSubmit={submitSearch}>
@@ -566,7 +581,7 @@ function StockAnalysis({ watchlist, onToggleWatchlist }) {
         </div>
       </section>
 
-      <PriceChart candles={candles} range={range} onRangeChange={setRange} loading={chartLoading} error={chartError} currency={currency} />
+      <PriceChart candles={candles} range={range} onRangeChange={setRange} loading={chartLoading} error={chartError} currency={currency} stale={chartStale} />
 
       <FundamentalGrid fundamentals={fundamentals} profile={profile} currency={currency} error={stockData?.errors?.fundamentals} />
       <TechnicalGrid readings={technicalReadings} indicators={indicators} error={indicatorError} currency={currency} />
@@ -574,7 +589,7 @@ function StockAnalysis({ watchlist, onToggleWatchlist }) {
       <CompanyAndEarnings profile={profile} earnings={earnings} profileError={stockData?.errors?.profile} earningsError={stockData?.errors?.earnings} currency={currency} />
       <NewsSection news={news} metadata={stockData?.news?.metadata || metadata} error={stockData?.errors?.news} />
       {stockData?.errors?.marketStatus && <p className="stock-inline-warning" role="status">{errorText(stockData.errors.marketStatus)} Status is inferred only if the quote metadata supplies it.</p>}
-      <footer className="stock-page-disclaimer">MarketPilot analysis and indicator readings are informational and educational only, not financial advice. Provider figures may be delayed or incomplete; demo fixtures are synthetic.</footer>
+      <footer className="stock-page-disclaimer">MarketPilot analysis and indicator readings are informational and educational only, not financial advice. Provider figures may be delayed or incomplete; demo fixtures are synthetic when explicitly enabled.</footer>
     </div>
   )
 }

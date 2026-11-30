@@ -1,19 +1,10 @@
 import { mockProvider } from './providers/mockProvider.js'
+import { finnhubProvider } from './providers/finnhubProvider.js'
 import { MarketDataError } from './marketDataErrors.js'
+import { MARKET_DATA_CACHE_TTL } from '../../../shared/marketDataConfig.js'
 
 export { MarketDataError } from './marketDataErrors.js'
-
-export const MARKET_DATA_CACHE_TTL = Object.freeze({
-  search: 60 * 60 * 1000,
-  quote: 15 * 1000,
-  historicalPrices: 5 * 60 * 1000,
-  companyProfile: 24 * 60 * 60 * 1000,
-  fundamentals: 6 * 60 * 60 * 1000,
-  earnings: 6 * 60 * 60 * 1000,
-  news: 5 * 60 * 1000,
-  marketStatus: 60 * 1000,
-  marketIndices: 60 * 1000,
-})
+export { MARKET_DATA_CACHE_TTL } from '../../../shared/marketDataConfig.js'
 
 const OPERATIONS = [
   'searchSymbols',
@@ -42,9 +33,10 @@ function createUnavailableProvider(id) {
 
 export function resolveMarketDataProvider(viteEnvironment = import.meta.env ?? {}) {
   const configuredProvider = String(viteEnvironment.VITE_MARKET_DATA_PROVIDER ?? '').trim().toLowerCase()
-  const providerId = configuredProvider || (viteEnvironment.DEV ? 'mock' : 'none')
+  const providerId = configuredProvider || 'finnhub'
 
-  if (providerId === 'mock') return mockProvider
+  if (providerId === 'mock' && viteEnvironment.DEV === true) return mockProvider
+  if (providerId === 'finnhub') return finnhubProvider
   return { id: providerId, ...createUnavailableProvider(providerId) }
 }
 

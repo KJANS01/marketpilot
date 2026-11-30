@@ -31,6 +31,7 @@
 .stock-data-badge.realtime { color: #32835f; background: #edf8f2; }
 .stock-data-badge.delayed { color: #9a6b27; background: #fbf3e5; }
 .stock-data-badge.unknown { color: #69758a; background: #eef1f5; }
+.stock-data-badge.stale { color: #9a6b27; background: #fbf3e5; }
 
 .stock-analysis-intro {
   display: flex;
@@ -146,6 +147,7 @@
 .stock-signal-value.bullish strong { color: #32835f; }
 .stock-signal-value.bearish { background: #fff0f0; }
 .stock-signal-value.bearish strong { color: #bd6168; }
+.stock-signal-value.insufficient-data { background: #fbf3e5; }
 .stock-signal-banner > p { flex: 1; margin: 0; color: #8490a2; font-size: 8px; line-height: 1.5; }
 .stock-why-signal { flex: 0 0 auto; }
 .stock-why-signal > p { max-width: 230px; margin: 6px 0 0; color: #7b8799; font-size: 8px; line-height: 1.5; }
