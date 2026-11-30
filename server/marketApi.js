@@ -1479,8 +1479,7 @@ export function createMarketApiServer({
           try {
             return await getSecFinancials(symbol, period)
           } catch (secError) {
-            if (secError.code === 'SEC_CIK_NOT_FOUND'
-              || (secError.secStage === 'ticker-directory' && secError.code !== 'PROVIDER_NOT_CONFIGURED')) {
+            if (secError.code === 'SEC_CIK_NOT_FOUND') {
               const error = new Error(secError.code === 'SEC_CIK_NOT_FOUND'
                 ? secError.message
                 : 'SEC ticker mapping is unavailable; Finnhub fallback was not used because the company mapping could not be verified.')

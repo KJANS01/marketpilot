@@ -35,3 +35,28 @@
   --mp-breakpoint-tablet: 960px;
   --mp-breakpoint-mobile: 680px;
 }
+
+:root[data-theme='dark'] {
+  --mp-color-shell: #111827;
+  --mp-color-nav: #172033;
+  --mp-color-surface: #1b2537;
+  --mp-color-card: #1b2537;
+  --mp-color-input: #111827;
+  --mp-color-text: #edf3fa;
+  --mp-color-muted: #a9b7c8;
+  --mp-color-border: #334155;
+  --mp-color-blue-soft: #15385f;
+  --mp-color-positive-soft: #173f2a;
+  --mp-color-negative-soft: #4a2022;
+  --mp-color-warning-soft: #4a391b;
+  --mp-color-information-soft: #15385f;
+  --mp-elevation-1: 0 1px 3px rgb(0 0 0 / 28%);
+  --mp-elevation-2: 0 3px 12px rgb(0 0 0 / 35%);
+  --mp-focus: 0 0 0 3px rgb(77 153 230 / 28%);
+}
+
+:root[data-density='compact'] {
+  --mp-space-3: 8px;
+  --mp-space-4: 12px;
+  --mp-space-5: 16px;
+}

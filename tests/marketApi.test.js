@@ -26,6 +26,7 @@ async function startApi(fetchImpl, options = {}) {
     apiKey: 'test-finnhub-key',
     alpacaApiKey: 'test-alpaca-key',
     alpacaSecretKey: 'test-alpaca-secret',
+    secContactEmail: '',
     fetchImpl,
     ...options,
   })

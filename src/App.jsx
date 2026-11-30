@@ -8,6 +8,8 @@ import PaperTrading from './pages/PaperTrading.jsx'
 import SettingsPage from './pages/SettingsPage.jsx'
 import { watchlistService } from './services/watchlistService.js'
 import { stockAnalysisProfileService } from './services/stockAnalysisProfileService.js'
+import { useAuth } from './auth/AuthContext.jsx'
+import { authService } from './services/authService.js'
 
 const STOCK_UNIVERSE_ENABLED = import.meta.env.VITE_STOCK_UNIVERSE_ENABLED === 'true'
 
@@ -90,6 +92,7 @@ function Icon({ name, size = 18 }) {
 }
 
 function App() {
+  const { authUser, profile, isAdmin } = useAuth()
   const [route, setRoute] = useState(readRoute)
   const activePage = route.page
   const selectedSymbol = route.symbol
@@ -103,7 +106,16 @@ function App() {
   const [notificationsOpen, setNotificationsOpen] = useState(false)
   const [profileMenuOpen, setProfileMenuOpen] = useState(false)
   const [searchFocusRequest, setSearchFocusRequest] = useState(0)
+  const [migrationDismissed, setMigrationDismissed] = useState(false)
   const visibleMovers = moverFilter === 'gainers' ? movers : topLosers
+  const firstName = profile?.first_name || profile?.firstName || authUser?.user_metadata?.first_name || 'Investor'
+  const lastName = profile?.last_name || profile?.lastName || authUser?.user_metadata?.last_name || ''
+  const displayName = profile?.display_name || profile?.displayName || authUser?.user_metadata?.display_name || [firstName, lastName].filter(Boolean).join(' ')
+  const initials = `${firstName?.[0] || ''}${lastName?.[0] || ''}`.toUpperCase() || 'MP'
+  const migrationCounts = {
+    watchlist: watchlist.length,
+    profiles: profiles.filter((item) => !item.builtIn).length,
+  }
 
   useEffect(() => watchlistService.subscribe(setWatchlist), [])
   useEffect(() => stockAnalysisProfileService.subscribe((state) => {
@@ -197,8 +209,8 @@ function App() {
             <Icon name="settings" /><span>Settings</span>
           </button>
           <button className="profile-button" onClick={() => navigate('Settings')}>
-            <span className="avatar">JD</span>
-            <span className="profile-copy"><strong>Jordan Davis</strong><small>Free plan</small></span>
+            <span className="avatar">{initials}</span>
+            <span className="profile-copy"><strong>{displayName}</strong><small>{isAdmin ? 'Administrator' : 'MarketPilot account'}</small></span>
             <Icon name="dots" size={19} />
           </button>
         </div>
@@ -222,8 +234,8 @@ function App() {
               {notificationsOpen && <div className="shell-popover" role="status"><strong>Notifications</strong><span>You&apos;re all caught up.</span></div>}
             </div>
             <div className="shell-menu-anchor">
-              <button className="topbar-profile" type="button" onClick={() => setProfileMenuOpen((current) => !current)} aria-label="Open profile and settings" aria-haspopup="true" aria-expanded={profileMenuOpen}><span className="topbar-avatar">MP</span><span>Profile</span><Icon name="chevron" size={13} /></button>
-              {profileMenuOpen && <div className="shell-popover profile-popover"><strong>MarketPilot</strong><button type="button" onClick={() => { setProfileMenuOpen(false); navigate('Settings') }}>Settings</button></div>}
+              <button className="topbar-profile" type="button" onClick={() => setProfileMenuOpen((current) => !current)} aria-label="Open profile and settings" aria-haspopup="true" aria-expanded={profileMenuOpen}><span className="topbar-avatar">{initials}</span><span>{displayName}</span><Icon name="chevron" size={13} /></button>
+              {profileMenuOpen && <div className="shell-popover profile-popover"><strong>{displayName}</strong><button type="button" onClick={() => { setProfileMenuOpen(false); window.history.pushState({}, '', '?page=Settings&section=My Profile'); setRoute({ page: 'Settings', symbol: selectedSymbol, settingsSection: 'My Profile' }) }}>My Profile</button><button type="button" onClick={() => { setProfileMenuOpen(false); window.history.pushState({}, '', '?page=Settings&section=Appearance'); setRoute({ page: 'Settings', symbol: selectedSymbol, settingsSection: 'Appearance' }) }}>Preferences</button><button type="button" onClick={() => { setProfileMenuOpen(false); window.history.pushState({}, '', '?page=Settings&section=Security'); setRoute({ page: 'Settings', symbol: selectedSymbol, settingsSection: 'Security' }) }}>Security</button>{isAdmin && <button type="button" onClick={() => { setProfileMenuOpen(false); window.history.pushState({}, '', '?page=Settings&section=Administration'); setRoute({ page: 'Settings', symbol: selectedSymbol, settingsSection: 'Administration' }) }}>Administration</button>}<button type="button" onClick={() => authService.signOut()}>Sign Out</button></div>}
             </div>
           </div>
         </header>
@@ -237,9 +249,15 @@ function App() {
         {activePage === 'Overview' ? (
           <div className="dashboard">
             <section className="page-heading">
-              <div><p className="eyebrow">MONDAY, MAY 19, 2025 <span className="market-open"><i /> MARKET OPEN</span></p><h1>Good morning, Jordan <span>✦</span></h1><p className="heading-subtitle">Here&apos;s what&apos;s happening with your investments today.</p></div>
+              <div><p className="eyebrow">MARKETPILOT <span className="market-open"><i /> MARKET OPEN</span></p><h1>Good morning, {firstName} <span>✦</span></h1><p className="heading-subtitle">Here&apos;s what&apos;s happening with your investments today.</p></div>
               <button className="primary-button" onClick={() => navigate('Paper Trading')}><Icon name="plus" size={17} /> New trade</button>
             </section>
+            {!migrationDismissed && (migrationCounts.watchlist > 0 || migrationCounts.profiles > 0) && (
+              <section className="card local-data-migration" role="status">
+                <div><h2>Existing MarketPilot data found</h2><p>{migrationCounts.watchlist} Watchlist stocks · {migrationCounts.profiles} Stock Analysis profiles</p></div>
+                <div><button type="button" className="primary-button" disabled title="Database migration requires a completed repository adapter">Import into My Account</button><button type="button" className="text-button" onClick={() => setMigrationDismissed(true)}>Not Now</button></div>
+              </section>
+            )}
 
             <section className="indices-grid" aria-label="Major market indices">
               {indices.map((index) => (

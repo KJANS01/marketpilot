@@ -2,6 +2,57 @@
   min-height: 100vh;
 }
 
+:root[data-theme='dark'] body,
+:root[data-theme='dark'] .app-shell,
+:root[data-theme='dark'] .main-panel,
+:root[data-theme='dark'] .dashboard,
+:root[data-theme='dark'] .settings-page,
+:root[data-theme='dark'] .auth-page {
+  background: var(--mp-color-shell);
+  color: var(--mp-color-text);
+}
+:root[data-theme='dark'] .card,
+:root[data-theme='dark'] .index-card,
+:root[data-theme='dark'] .settings-shell,
+:root[data-theme='dark'] .settings-content,
+:root[data-theme='dark'] .settings-categories,
+:root[data-theme='dark'] .topbar,
+:root[data-theme='dark'] .shell-popover,
+:root[data-theme='dark'] .profile-popover,
+:root[data-theme='dark'] .coming-soon {
+  background: var(--mp-color-surface);
+  border-color: var(--mp-color-border);
+  color: var(--mp-color-text);
+}
+:root[data-theme='dark'] .brand,
+:root[data-theme='dark'] .brand-name,
+:root[data-theme='dark'] .workspace-label,
+:root[data-theme='dark'] .nav-item,
+:root[data-theme='dark'] .profile-copy strong,
+:root[data-theme='dark'] h1,
+:root[data-theme='dark'] h2,
+:root[data-theme='dark'] h3,
+:root[data-theme='dark'] strong {
+  color: var(--mp-color-text);
+}
+:root[data-theme='dark'] .nav-item:hover,
+:root[data-theme='dark'] .nav-item.active,
+:root[data-theme='dark'] .settings-categories button.selected {
+  background: var(--mp-color-blue-soft);
+  color: #82b8ed;
+}
+:root[data-theme='dark'] .upgrade-card,
+:root[data-theme='dark'] .settings-placeholder,
+:root[data-theme='dark'] .settings-profile-table,
+:root[data-theme='dark'] input,
+:root[data-theme='dark'] select,
+:root[data-theme='dark'] textarea {
+  background: var(--mp-color-input);
+  border-color: var(--mp-color-border);
+  color: var(--mp-color-text);
+}
+.local-data-migration { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:18px; padding:16px 20px }.local-data-migration h2{margin:0 0 4px}.local-data-migration p{margin:0;color:var(--mp-color-muted)}.local-data-migration>div:last-child{display:flex;gap:10px}.account-settings form{display:grid;gap:14px}.account-settings label{display:grid;gap:6px;font-size:12px;font-weight:650}.account-settings input,.account-settings select{min-height:40px;padding:8px 10px;border:1px solid var(--mp-color-border);border-radius:5px;background:var(--mp-color-surface);color:var(--mp-color-text)}
+
 .sidebar {
   position: fixed;
   z-index: 20;

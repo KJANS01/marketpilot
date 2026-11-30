@@ -7,6 +7,8 @@ import {
   stockAnalysisProfileService,
 } from '../services/stockAnalysisProfileService.js'
 import './SettingsPage.css'
+import { useAuth } from '../auth/AuthContext.jsx'
+import { authService } from '../services/authService.js'
 
 const CATEGORIES = [
   'My Profile',
@@ -16,6 +18,8 @@ const CATEGORIES = [
   'Watchlist',
   'Data & Refresh',
   'Privacy & Security',
+  'Security',
+  'Administration',
 ]
 const BASE_OPTIONS = [
   ['standard', 'Standard'],
@@ -66,6 +70,27 @@ function move(items, index, destination) {
   const [item] = reordered.splice(index, 1)
   reordered.splice(destination, 0, item)
   return reordered
+}
+
+function AdministrationPanel() {
+  const [pending, setPending] = useState([])
+  const [error, setError] = useState('')
+  useEffect(() => {
+    authService.listPendingProfiles().then(setPending).catch((loadError) => setError(loadError.message))
+  }, [])
+  return (
+    <div className="settings-placeholder">
+      <h2>Access Requests</h2>
+      <p className="settings-message">Secure administrator action requires server-side configuration.</p>
+      {error && <p className="settings-error" role="alert">{error}</p>}
+      {pending.length === 0 ? <p>No pending access requests.</p> : (
+        <table className="settings-profile-table">
+          <thead><tr><th>Name</th><th>Request date</th><th>Status</th><th>Actions</th></tr></thead>
+          <tbody>{pending.map((item) => <tr key={item.id}><th>{item.display_name || `${item.first_name || ''} ${item.last_name || ''}`.trim() || 'Unnamed account'}</th><td>{item.created_at ? new Date(item.created_at).toLocaleDateString() : 'Unavailable'}</td><td>{item.account_status}</td><td><button type="button" disabled>Approve</button> <button type="button" disabled>Reject</button></td></tr>)}</tbody>
+        </table>
+      )}
+    </div>
+  )
 }
 
 function ProfileEditor({ service, profileId, onCancel, onSaved }) {
@@ -333,6 +358,7 @@ function ProfileEditor({ service, profileId, onCancel, onSaved }) {
 }
 
 export default function SettingsPage({ initialSection = 'Stock Analysis Profiles', onOpenStockAnalysis }) {
+  const { authUser, profile, preferences, isAdmin, setPreferencesLocally, refreshAccount } = useAuth()
   const [service] = useState(() => {
     stockAnalysisProfileService.load()
     return stockAnalysisProfileService
@@ -361,15 +387,126 @@ export default function SettingsPage({ initialSection = 'Stock Analysis Profiles
     }
   }
 
+  async function savePreferences(next) {
+    try {
+      const saved = await authService.updatePreferences(authUser.id, next)
+      setPreferencesLocally(saved)
+      setMessage('Preferences saved.')
+    } catch (error) {
+      setMessage(error.message)
+    }
+  }
+
+  async function saveProfile(event) {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    try {
+      await authService.updateProfile(authUser.id, {
+        first_name: form.get('first_name'),
+        last_name: form.get('last_name'),
+        display_name: form.get('display_name'),
+        country: form.get('country'),
+        timezone: form.get('timezone'),
+      })
+      await refreshAccount()
+      setMessage('Profile saved.')
+    } catch (error) {
+      setMessage(error.message)
+    }
+  }
+
+  async function changePassword(event) {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    const password = form.get('password')
+    const confirm = form.get('confirm_password')
+    if (String(password).length < 8) {
+      setMessage('Password must be at least 8 characters.')
+      return
+    }
+    if (password !== confirm) {
+      setMessage('Passwords do not match.')
+      return
+    }
+    try {
+      const { error } = await authService.updatePassword(String(password))
+      if (error) throw error
+      setMessage('Password updated.')
+    } catch (error) {
+      setMessage(error.message)
+    }
+  }
+
+  async function changeEmail(event) {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    try {
+      const { error } = await authService.updateEmail(String(form.get('email')).trim())
+      if (error) throw error
+      setMessage('Email change requested. Confirm it through the verification link.')
+    } catch (error) {
+      setMessage(error.message)
+    }
+  }
+
   return (
     <main className="settings-page">
       <header className="settings-page-heading"><div><p className="eyebrow">MARKETPILOT WORKSPACE</p><h1>Settings</h1><p>Manage your workspace preferences. Profile layouts currently persist in this browser.</p></div></header>
       <div className="settings-shell">
         <nav className="settings-categories" aria-label="Settings categories">
-          {CATEGORIES.map((item) => <button type="button" className={category === item ? 'selected' : ''} key={item} onClick={() => setCategory(item)}>{item}</button>)}
+          {CATEGORIES.filter((item) => item !== 'Administration' || isAdmin).map((item) => <button type="button" className={category === item ? 'selected' : ''} key={item} onClick={() => setCategory(item)}>{item}</button>)}
         </nav>
         <section className="settings-content">
-          {category !== 'Stock Analysis Profiles' ? (
+          {category === 'My Profile' ? (
+            <div className="settings-placeholder account-settings">
+              <h2>My Profile</h2>
+              <form onSubmit={saveProfile}>
+                <div className="settings-inline-fields">
+                  <label>First name<input name="first_name" defaultValue={profile?.first_name || ''} maxLength="50" /></label>
+                  <label>Last name<input name="last_name" defaultValue={profile?.last_name || ''} maxLength="50" /></label>
+                </div>
+                <label>Display name<input name="display_name" defaultValue={profile?.display_name || ''} maxLength="50" /></label>
+                <label>Email<input value={authUser?.email || ''} readOnly /></label>
+                <div className="settings-inline-fields">
+                  <label>Country<input name="country" defaultValue={profile?.country || ''} maxLength="80" /></label>
+                  <label>Timezone<input name="timezone" defaultValue={profile?.timezone || ''} maxLength="80" /></label>
+                </div>
+                <div className="settings-inline-fields">
+                  <label>Member since<input value={profile?.created_at ? new Date(profile.created_at).toLocaleDateString() : 'Unavailable'} readOnly /></label>
+                  <label>Account status<input value={profile?.account_status || 'Unavailable'} readOnly /></label>
+                </div>
+                <button className="settings-primary" type="submit">Save Profile</button>
+              </form>
+            </div>
+          ) : category === 'Appearance' ? (
+            <div className="settings-placeholder account-settings">
+              <h2>Appearance</h2>
+              <div className="settings-inline-fields">
+                <label>Theme<select value={preferences?.theme || 'system'} onChange={(event) => savePreferences({ theme: event.target.value })}><option value="light">Light</option><option value="dark">Dark</option><option value="system">System</option></select></label>
+                <label>Density<select value={preferences?.density || 'cozy'} onChange={(event) => savePreferences({ density: event.target.value })}><option value="cozy">Cozy</option><option value="compact">Compact</option></select></label>
+              </div>
+              <div className="settings-inline-fields">
+                <label>Language<select value={preferences?.language || 'en'} onChange={(event) => savePreferences({ language: event.target.value })}><option value="en">English</option><option value="nl-BE">Dutch (Belgium)</option></select></label>
+                <label>Preferred currency<select value={preferences?.preferred_currency || 'native'} onChange={(event) => savePreferences({ preferred_currency: event.target.value })}><option value="USD">USD</option><option value="EUR">EUR</option><option value="native">Native</option></select></label>
+              </div>
+              <p className="settings-message">Currency preference is preserved only. MarketPilot does not perform implicit currency conversion.</p>
+            </div>
+          ) : category === 'Security' ? (
+            <div className="settings-placeholder account-settings">
+              <h2>Security</h2>
+              <form onSubmit={changePassword}>
+                <div className="settings-inline-fields"><label>New password<input name="password" type="password" autoComplete="new-password" maxLength="128" /></label><label>Confirm password<input name="confirm_password" type="password" autoComplete="new-password" maxLength="128" /></label></div>
+                <button className="settings-primary" type="submit">Change Password</button>
+              </form>
+              <form onSubmit={changeEmail}>
+                <label>Change email<input name="email" type="email" defaultValue={authUser?.email || ''} maxLength="254" /></label>
+                <button className="settings-secondary" type="submit">Change Email</button>
+              </form>
+              <button className="settings-secondary" type="button" onClick={() => authService.signOut()}>Sign Out</button>
+            </div>
+          ) : category === 'Administration' && isAdmin ? (
+            <AdministrationPanel />
+          ) : category !== 'Stock Analysis Profiles' ? (
             <div className="settings-placeholder"><h2>{category}</h2><p>This settings category is not implemented yet.</p></div>
           ) : editingId || creating ? (
             <ProfileEditor
