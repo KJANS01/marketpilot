@@ -23,10 +23,8 @@ export function buildTechnicalReadings(quote, indicators) {
   const rsi = indicators?.rsi14
   const rsiState = !isNumber(rsi) ? 'neutral' : rsi < 30 ? 'bullish' : rsi > 70 ? 'bearish' : 'neutral'
   const volumeState = 'neutral'
-  const trendState = !isNumber(price) || !isNumber(indicators?.sma50) || !isNumber(indicators?.sma200)
-    ? 'neutral'
-    : price > indicators.sma50 && price > indicators.sma200 ? 'bullish'
-      : price < indicators.sma50 && price < indicators.sma200 ? 'bearish' : 'neutral'
+  const trendState = indicators?.trendContext === 'Above 50/200 SMA' ? 'bullish'
+    : indicators?.trendContext === 'Below 50/200 SMA' ? 'bearish' : 'neutral'
 
   return [
     reading('RSI (14)', indicators?.rsi14, rsiState, 'RSI compares recent gains and losses on a 0–100 scale. Readings above 70 are commonly called overbought and below 30 oversold; neither guarantees a reversal.'),
@@ -38,11 +36,7 @@ export function buildTechnicalReadings(quote, indicators) {
     reading('MACD signal', indicators?.macdSignal, macdState, 'The signal line is an EMA of the MACD line. Crossovers are historical observations and can produce false signals.'),
     reading('Volume average (20)', indicators?.averageVolume, volumeState, 'The average traded share volume over the most recent 20 observations. Volume alone does not indicate price direction.'),
     reading('Relative volume', indicators?.relativeVolume, volumeState, 'Latest volume divided by its 20-observation average. Above 1× means more activity than that average.'),
-    reading('Trend context', isNumber(price) && isNumber(indicators?.sma50) && isNumber(indicators?.sma200)
-      ? price > indicators.sma50 && price > indicators.sma200 ? 'Above 50/200 SMA'
-        : price < indicators.sma50 && price < indicators.sma200 ? 'Below 50/200 SMA'
-          : 'Mixed vs. averages'
-      : null, trendState, 'Compares the latest quote with 50- and 200-period averages. This simple context is not a forecast.'),
+    reading('Trend context', indicators?.trendContext ?? null, trendState, 'Compares the latest historical close with 50- and 200-period averages. This simple context is not a forecast.'),
   ]
 }
 
@@ -52,6 +46,8 @@ export function analyzeMarket({ quote, fundamentals, indicators } = {}) {
   const risks = []
   const thingsToWatch = []
   const scoreFactors = []
+  let technicalEvidence = 0
+  let fundamentalEvidence = 0
   const price = quote?.price
 
   if (!isNumber(price)) {
@@ -71,31 +67,35 @@ export function analyzeMarket({ quote, fundamentals, indicators } = {}) {
     if (!isNumber(average)) continue
     if (price > average) {
       bullishFactors.push({ title: `Price above ${period}-period average`, detail: 'The latest quote is above this historical average.' })
-      scoreFactors.push({ title: `Price above ${period}-period average`, score: 1 })
+      scoreFactors.push({ title: `Price above ${period}-period average`, score: 1, category: 'technical' })
     } else if (price < average) {
       bearishFactors.push({ title: `Price below ${period}-period average`, detail: 'The latest quote is below this historical average.' })
-      scoreFactors.push({ title: `Price below ${period}-period average`, score: -1 })
+      scoreFactors.push({ title: `Price below ${period}-period average`, score: -1, category: 'technical' })
     }
+    if (price !== average) technicalEvidence += 1
   }
 
   if (isNumber(indicators?.macd) && isNumber(indicators?.macdSignal)) {
     if (indicators.macd > indicators.macdSignal) {
       bullishFactors.push({ title: 'MACD above signal line', detail: 'The latest MACD value is above its signal-line average.' })
-      scoreFactors.push({ title: 'MACD above signal line', score: 1 })
+      scoreFactors.push({ title: 'MACD above signal line', score: 1, category: 'technical' })
     } else if (indicators.macd < indicators.macdSignal) {
       bearishFactors.push({ title: 'MACD below signal line', detail: 'The latest MACD value is below its signal-line average.' })
-      scoreFactors.push({ title: 'MACD below signal line', score: -1 })
+      scoreFactors.push({ title: 'MACD below signal line', score: -1, category: 'technical' })
     }
+    if (indicators.macd !== indicators.macdSignal) technicalEvidence += 1
   }
 
   if (isNumber(indicators?.rsi14)) {
     if (indicators.rsi14 < 30) {
       bullishFactors.push({ title: 'RSI below 30', detail: 'Momentum is low by a commonly used RSI reference; this is not a buy signal.' })
-      scoreFactors.push({ title: 'RSI below 30', score: 1 })
+      scoreFactors.push({ title: 'RSI below 30', score: 1, category: 'technical' })
+      technicalEvidence += 1
       thingsToWatch.push('RSI is in a commonly described oversold range; it can remain there or move lower.')
     } else if (indicators.rsi14 > 70) {
       bearishFactors.push({ title: 'RSI above 70', detail: 'Momentum is high by a commonly used RSI reference; this does not guarantee a pullback.' })
-      scoreFactors.push({ title: 'RSI above 70', score: -1 })
+      scoreFactors.push({ title: 'RSI above 70', score: -1, category: 'technical' })
+      technicalEvidence += 1
       risks.push('RSI is elevated; momentum readings can remain high and are not reversal guarantees.')
     }
   }
@@ -104,10 +104,12 @@ export function analyzeMarket({ quote, fundamentals, indicators } = {}) {
   if (revenueGrowth !== null) {
     if (revenueGrowth > 0) {
       bullishFactors.push({ title: 'Positive revenue growth', detail: `Reported revenue growth in the supplied data is ${revenueGrowth.toFixed(1)}%.` })
-      scoreFactors.push({ title: 'Positive revenue growth', score: 1 })
+      scoreFactors.push({ title: 'Positive revenue growth', score: 1, category: 'fundamental' })
+      fundamentalEvidence += 1
     } else if (revenueGrowth < 0) {
       bearishFactors.push({ title: 'Negative revenue growth', detail: `Reported revenue growth in the supplied data is ${revenueGrowth.toFixed(1)}%.` })
-      scoreFactors.push({ title: 'Negative revenue growth', score: -1 })
+      scoreFactors.push({ title: 'Negative revenue growth', score: -1, category: 'fundamental' })
+      fundamentalEvidence += 1
     }
   }
 
@@ -115,10 +117,12 @@ export function analyzeMarket({ quote, fundamentals, indicators } = {}) {
   if (earningsGrowth !== null) {
     if (earningsGrowth > 0) {
       bullishFactors.push({ title: 'Positive earnings growth', detail: `Reported earnings growth in the supplied data is ${earningsGrowth.toFixed(1)}%.` })
-      scoreFactors.push({ title: 'Positive earnings growth', score: 1 })
+      scoreFactors.push({ title: 'Positive earnings growth', score: 1, category: 'fundamental' })
+      fundamentalEvidence += 1
     } else if (earningsGrowth < 0) {
       bearishFactors.push({ title: 'Negative earnings growth', detail: `Reported earnings growth in the supplied data is ${earningsGrowth.toFixed(1)}%.` })
-      scoreFactors.push({ title: 'Negative earnings growth', score: -1 })
+      scoreFactors.push({ title: 'Negative earnings growth', score: -1, category: 'fundamental' })
+      fundamentalEvidence += 1
     }
   }
 
@@ -131,12 +135,16 @@ export function analyzeMarket({ quote, fundamentals, indicators } = {}) {
   if (!isNumber(indicators?.sma200)) {
     thingsToWatch.push('Not enough historical observations are available to calculate the 200-period average.')
   }
-  if (scoreFactors.length < 2) {
-    thingsToWatch.push('Fewer than two directional checks are available; there is not enough evidence for a reliable signal.')
+  const volumeEvidence = isNumber(indicators?.averageVolume)
+    && isNumber(indicators?.currentVolume)
+    && indicators.averageVolume > 0
+  const sufficientEvidence = technicalEvidence >= 2 && fundamentalEvidence >= 1 && volumeEvidence
+  if (!sufficientEvidence) {
+    thingsToWatch.push('A signal requires at least two directional technical checks, one directional fundamental measure, and usable historical volume data.')
   }
 
   const score = scoreFactors.reduce((total, item) => total + item.score, 0)
-  const signal = scoreFactors.length < 2 ? 'INSUFFICIENT DATA'
+  const signal = !sufficientEvidence ? 'INSUFFICIENT DATA'
     : score >= 2 ? 'Bullish' : score <= -2 ? 'Bearish' : 'Neutral'
 
   if (risks.length === 0) risks.push('No rule-based risk flag was triggered by the available fields; this is not a complete risk assessment.')
@@ -144,7 +152,7 @@ export function analyzeMarket({ quote, fundamentals, indicators } = {}) {
 
   return {
     signal,
-    score,
+    score: sufficientEvidence ? score : null,
     influencingFactors: scoreFactors,
     bullishFactors,
     bearishFactors,
@@ -152,7 +160,7 @@ export function analyzeMarket({ quote, fundamentals, indicators } = {}) {
     thingsToWatch,
     explanation: signal
       ? signal === 'INSUFFICIENT DATA'
-        ? `Only ${scoreFactors.length} directional rule checks were available; MarketPilot requires at least two. Missing fields are not treated as neutral evidence.`
+        ? `Available evidence: ${technicalEvidence} directional technical checks, ${fundamentalEvidence} directional fundamental measures, and ${volumeEvidence ? 'usable' : 'insufficient'} volume history. MarketPilot requires at least two technical checks, one fundamental measure, and usable volume data. Missing fields are not treated as neutral evidence.`
         : `The ${signal.toLowerCase()} label comes from ${scoreFactors.length} available rule checks (score ${score}). Missing fields are excluded; it is not a prediction.`
       : 'No directional factors were available to calculate a signal. Missing fields are not treated as neutral evidence.',
   }

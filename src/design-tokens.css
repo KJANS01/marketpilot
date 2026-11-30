@@ -1,0 +1,37 @@
+:root {
+  --mp-space-1: 4px;
+  --mp-space-2: 8px;
+  --mp-space-3: 12px;
+  --mp-space-4: 16px;
+  --mp-space-5: 20px;
+  --mp-space-6: 24px;
+  --mp-space-8: 32px;
+  --mp-font-xs: 11px;
+  --mp-font-sm: 13px;
+  --mp-font-md: 15px;
+  --mp-font-lg: 20px;
+  --mp-font-xl: 28px;
+  --mp-color-shell: #f3f5f7;
+  --mp-color-nav: #fff;
+  --mp-color-surface: #fff;
+  --mp-color-text: #1d2d3e;
+  --mp-color-muted: #526579;
+  --mp-color-border: #d9e0e7;
+  --mp-color-blue: #0a6ed1;
+  --mp-color-blue-soft: #eaf3fc;
+  --mp-color-positive: #256f3a;
+  --mp-color-positive-soft: #e5f5e8;
+  --mp-color-negative: #aa0808;
+  --mp-color-negative-soft: #ffebeb;
+  --mp-color-warning: #8d5a00;
+  --mp-color-warning-soft: #fff3d6;
+  --mp-color-information: #0a6ed1;
+  --mp-color-information-soft: #eaf3fc;
+  --mp-elevation-1: 0 1px 3px rgb(29 45 62 / 8%);
+  --mp-elevation-2: 0 3px 12px rgb(29 45 62 / 12%);
+  --mp-focus: 0 0 0 3px rgb(10 110 209 / 24%);
+  --mp-shell-width: 248px;
+  --mp-shell-width-collapsed: 64px;
+  --mp-breakpoint-tablet: 960px;
+  --mp-breakpoint-mobile: 680px;
+}

@@ -125,11 +125,19 @@ export function calculateTechnicalIndicators(candles = []) {
   const volumeAverageSeries = simpleMovingAverage(volumes, 20)
   const currentVolume = latest(volumes)
   const averageVolume = latest(volumeAverageSeries)
+  const latestClose = latest(closes)
+  const sma50 = latest(simpleMovingAverage(closes, 50))
+  const sma200 = latest(simpleMovingAverage(closes, 200))
+  const trendContext = latestClose === null || sma50 === null || sma200 === null
+    ? null
+    : latestClose > sma50 && latestClose > sma200 ? 'Above 50/200 SMA'
+      : latestClose < sma50 && latestClose < sma200 ? 'Below 50/200 SMA'
+        : 'Mixed vs. averages'
 
   return {
     sma20: latest(simpleMovingAverage(closes, 20)),
-    sma50: latest(simpleMovingAverage(closes, 50)),
-    sma200: latest(simpleMovingAverage(closes, 200)),
+    sma50,
+    sma200,
     ema12: latest(exponentialMovingAverage(closes, 12)),
     ema26: latest(exponentialMovingAverage(closes, 26)),
     rsi14: latest(relativeStrengthIndex(closes, 14)),
@@ -139,5 +147,6 @@ export function calculateTechnicalIndicators(candles = []) {
     averageVolume,
     currentVolume,
     relativeVolume: averageVolume > 0 && currentVolume !== null ? currentVolume / averageVolume : null,
+    trendContext,
   }
 }

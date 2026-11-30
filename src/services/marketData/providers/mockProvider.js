@@ -1,4 +1,5 @@
 import { MarketDataError } from '../marketDataErrors.js'
+import { calculateTechnicalIndicators } from '../../../analytics/technicalIndicators.js'
 
 const FIXTURE_TIMESTAMP = '2025-05-19T20:00:00.000Z'
 const DEMO_SYMBOLS = {
@@ -131,6 +132,66 @@ export const mockProvider = {
       .map(([symbol, asset]) => ({ symbol, name: asset.name, exchange: asset.exchange, currency: 'USD' }))
     return { data: symbols, metadata: metadata() }
   },
+  async getStockUniverse() {
+    const result = await this.searchSymbols('')
+    return {
+      data: result.data.map((item) => ({
+        ...item,
+        companyName: item.name,
+        securityType: 'Common Stock',
+        tradable: true,
+        status: 'active',
+        assetClass: 'us_equity',
+        currency: item.currency || 'USD',
+      })),
+      metadata: { ...result.metadata, count: result.data.length },
+    }
+  },
+  async enrichUniverseSymbols(symbols = [], options = {}) {
+    const data = await Promise.all(symbols.map(async (symbol) => {
+      try {
+        const [quote, fundamentals] = await Promise.all([this.getQuote(symbol), this.getFundamentals(symbol)])
+        let technical = null
+        let earnings = null
+        if (options.includeTechnical) {
+          const history = await this.getHistoricalPrices(symbol, '1Y')
+          const closes = history.data.map((candle) => candle.close)
+          const periodReturn = (observations) => (
+            closes.length > observations && closes.at(-observations - 1) > 0
+              ? closes.at(-1) / closes.at(-observations - 1) - 1
+              : null
+          )
+          technical = {
+            ...calculateTechnicalIndicators(history.data),
+            return1m: periodReturn(21),
+            return3m: periodReturn(63),
+            return6m: periodReturn(126),
+            return1y: periodReturn(252),
+          }
+        }
+        if (options.includeEarnings) {
+          const latest = (await this.getEarnings(symbol)).data
+          earnings = {
+            ...latest,
+            epsSurprisePercent: Number.isFinite(latest.epsActual) && Number.isFinite(latest.epsEstimate) && latest.epsEstimate !== 0
+              ? (latest.epsActual - latest.epsEstimate) / Math.abs(latest.epsEstimate) : null,
+            revenueSurprisePercent: Number.isFinite(latest.revenueActual) && Number.isFinite(latest.revenueEstimate) && latest.revenueEstimate !== 0
+              ? (latest.revenueActual - latest.revenueEstimate) / Math.abs(latest.revenueEstimate) : null,
+            epsConsecutiveBeats: null,
+          }
+        }
+        return {
+          symbol,
+          status: 'evaluated',
+          data: { quote, fundamentals: fundamentals.data, technical, earnings },
+          metadata: { stale: false },
+        }
+      } catch (error) {
+        return { symbol, status: 'unavailable', data: null, error: { code: error.code, message: error.message } }
+      }
+    }))
+    return { data, metadata: metadata() }
+  },
   async getQuote(symbol) {
     const { symbol: normalized, asset } = requireSymbol(symbol)
     return {
@@ -172,6 +233,9 @@ export const mockProvider = {
   async getEarnings(symbol) {
     const { symbol: normalized, asset } = requireSymbol(symbol)
     return { data: { ...asset.earnings }, metadata: metadata(normalized) }
+  },
+  async getFinancials() {
+    return { data: [], metadata: metadata() }
   },
   async getNews(symbol) {
     const { symbol: normalized } = requireSymbol(symbol)

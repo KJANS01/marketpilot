@@ -1,30 +1,44 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import './App.css'
+import GlobalSearch from './components/GlobalSearch.jsx'
+import StockWatchlist from './pages/StockWatchlist.jsx'
+import StockUniverse from './pages/StockUniverse.jsx'
 import StockAnalysis from './pages/StockAnalysis.jsx'
+import PaperTrading from './pages/PaperTrading.jsx'
+import SettingsPage from './pages/SettingsPage.jsx'
+import { watchlistService } from './services/watchlistService.js'
+import { stockAnalysisProfileService } from './services/stockAnalysisProfileService.js'
+
+const STOCK_UNIVERSE_ENABLED = import.meta.env.VITE_STOCK_UNIVERSE_ENABLED === 'true'
 
 const navigation = [
   { label: 'Overview', icon: 'overview' },
   { label: 'Portfolio', icon: 'portfolio' },
   { label: 'Watchlist', icon: 'watchlist' },
   { label: 'Stock Analysis', icon: 'analysis' },
-  { label: 'Screener', icon: 'screener' },
+  { label: 'Stock Universe', icon: 'screener' },
   { label: 'Paper Trading', icon: 'trading' },
   { label: 'Risk Lab', icon: 'risk' },
   { label: 'News', icon: 'news' },
 ]
+const VALID_PAGES = new Set([...navigation.map((item) => item.label), 'Settings', 'Overview'])
+
+function readRoute() {
+  const params = new URLSearchParams(window.location.search)
+  const requestedPage = params.get('page')
+  const requestedSymbol = (params.get('symbol') || 'NVDA').toUpperCase()
+  return {
+    page: VALID_PAGES.has(requestedPage) ? requestedPage : 'Overview',
+    symbol: /^[A-Z][A-Z0-9.-]{0,9}$/.test(requestedSymbol) ? requestedSymbol : 'NVDA',
+    settingsSection: params.get('section') || 'Stock Analysis Profiles',
+  }
+}
 
 const indices = [
   { name: 'S&P 500', value: '5,842.47', change: '+0.82%', trend: 'up', points: '0,25 9,22 18,24 27,16 36,19 45,10 54,13 63,6 72,9 82,2' },
   { name: 'NASDAQ', value: '18,256.32', change: '+1.24%', trend: 'up', points: '0,24 9,21 18,23 27,14 36,17 45,12 54,14 63,4 72,8 82,1' },
   { name: 'DOW JONES', value: '42,322.09', change: '+0.36%', trend: 'up', points: '0,22 9,23 18,17 27,20 36,13 45,15 54,9 63,13 72,5 82,4' },
   { name: 'RUSSELL 2000', value: '2,091.48', change: '−0.18%', trend: 'down', points: '0,4 9,8 18,5 27,14 36,12 45,18 54,15 63,23 72,20 82,27' },
-]
-
-const stocks = [
-  { symbol: 'NVDA', name: 'NVIDIA Corporation', price: '$142.87', change: '+3.42%', trend: 'up', color: 'violet', initials: 'N' },
-  { symbol: 'AAPL', name: 'Apple Inc.', price: '$232.18', change: '+1.16%', trend: 'up', color: 'slate', initials: 'A' },
-  { symbol: 'TSLA', name: 'Tesla, Inc.', price: '$338.74', change: '−2.08%', trend: 'down', color: 'red', initials: 'T' },
-  { symbol: 'MSFT', name: 'Microsoft Corporation', price: '$428.76', change: '+0.84%', trend: 'up', color: 'blue', initials: 'M' },
 ]
 
 const movers = [
@@ -76,33 +90,85 @@ function Icon({ name, size = 18 }) {
 }
 
 function App() {
-  const [activePage, setActivePage] = useState('Overview')
+  const [route, setRoute] = useState(readRoute)
+  const activePage = route.page
+  const selectedSymbol = route.symbol
   const [range, setRange] = useState('1M')
   const [moverFilter, setMoverFilter] = useState('gainers')
-  const [query, setQuery] = useState('')
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
-  const [watchlist, setWatchlist] = useState([])
-
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  const [watchlist, setWatchlist] = useState(() => watchlistService.getWatchlist())
+  const [profiles, setProfiles] = useState(() => stockAnalysisProfileService.getProfiles())
+  const [activeProfile, setActiveProfile] = useState(() => stockAnalysisProfileService.getActiveProfile())
+  const [notificationsOpen, setNotificationsOpen] = useState(false)
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false)
+  const [searchFocusRequest, setSearchFocusRequest] = useState(0)
   const visibleMovers = moverFilter === 'gainers' ? movers : topLosers
-  const filteredStocks = stocks.filter((stock) =>
-    `${stock.symbol} ${stock.name}`.toLowerCase().includes(query.toLowerCase()),
-  )
+
+  useEffect(() => watchlistService.subscribe(setWatchlist), [])
+  useEffect(() => stockAnalysisProfileService.subscribe((state) => {
+    setProfiles(state.profiles)
+    setActiveProfile(state.profiles.find((profile) => profile.id === state.activeProfileId)
+      ?? state.profiles.find((profile) => profile.id === state.defaultProfileId)
+      ?? state.profiles.find((profile) => profile.id === 'standard'))
+  }), [])
+
+  useEffect(() => {
+    const handlePopState = () => setRoute(readRoute())
+    window.addEventListener('popstate', handlePopState)
+    return () => window.removeEventListener('popstate', handlePopState)
+  }, [])
+
+  function writeRoute(page, symbol, replace = false) {
+    const url = new URL(window.location.href)
+    url.searchParams.set('page', page)
+    if (symbol) url.searchParams.set('symbol', symbol)
+    else url.searchParams.delete('symbol')
+    window.history[replace ? 'replaceState' : 'pushState']({}, '', url)
+    setRoute({ page, symbol: symbol || 'NVDA' })
+  }
 
   function navigate(label) {
-    setActivePage(label)
+    if (!confirmSettingsNavigation()) return
+    writeRoute(label, selectedSymbol)
     setMobileNavOpen(false)
   }
 
-  function toggleWatchlist(symbol) {
-    setWatchlist((current) => current.includes(symbol)
-      ? current.filter((entry) => entry !== symbol)
-      : [...current, symbol])
+  function confirmSettingsNavigation() {
+    return window.dispatchEvent(new Event('marketpilot:before-navigate', { cancelable: true }))
+  }
+
+  function openProfileManager() {
+    if (!confirmSettingsNavigation()) return
+    const url = new URL(window.location.href)
+    url.searchParams.set('page', 'Settings')
+    url.searchParams.set('section', 'Stock Analysis Profiles')
+    if (selectedSymbol) url.searchParams.set('symbol', selectedSymbol)
+    window.history.pushState({}, '', url)
+    setRoute({ page: 'Settings', symbol: selectedSymbol, settingsSection: 'Stock Analysis Profiles' })
+  }
+
+  function openStock(symbol) {
+    if (!confirmSettingsNavigation()) return
+    writeRoute('Stock Analysis', symbol)
+    setMobileNavOpen(false)
+  }
+
+  function openPaperTrading(symbol = selectedSymbol) {
+    if (!confirmSettingsNavigation()) return
+    writeRoute('Paper Trading', symbol)
+    setMobileNavOpen(false)
+  }
+
+  function toggleWatchlist(stock) {
+    watchlistService.toggleWatchlist(stock)
+    setWatchlist(watchlistService.getWatchlist())
   }
 
   return (
     <div className="app-shell">
       {mobileNavOpen && <button className="sidebar-backdrop" aria-label="Close navigation" onClick={() => setMobileNavOpen(false)} />}
-      <aside className={`sidebar${mobileNavOpen ? ' sidebar-open' : ''}`}>
+      <aside className={`sidebar${mobileNavOpen ? ' sidebar-open' : ''}${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
         <a className="brand" href="#" onClick={(event) => { event.preventDefault(); navigate('Overview') }}>
           <span className="brand-mark"><span /><span /><span /></span>
           <span className="brand-name">market<span>pilot</span></span>
@@ -114,7 +180,9 @@ function App() {
             <button key={item.label} className={`nav-item${activePage === item.label ? ' active' : ''}`} onClick={() => navigate(item.label)}>
               <Icon name={item.icon} />
               <span>{item.label}</span>
+              {item.label === 'Watchlist' && watchlist.length > 0 && <span className="nav-count">{watchlist.length}</span>}
               {item.label === 'Paper Trading' && <span className="nav-badge">BETA</span>}
+              {item.label === 'Stock Universe' && !STOCK_UNIVERSE_ENABLED && <span className="nav-badge" aria-label="Coming soon">SOON</span>}
             </button>
           ))}
         </nav>
@@ -136,21 +204,36 @@ function App() {
         </div>
       </aside>
 
-      <main className="main-panel">
+      <main className={`main-panel${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
         <header className="topbar">
           <button className="mobile-menu" aria-label="Open navigation" onClick={() => setMobileNavOpen(true)}><Icon name="menu" /></button>
+          <button className="desktop-collapse" type="button" aria-label={sidebarCollapsed ? 'Expand side navigation' : 'Collapse side navigation'} aria-pressed={sidebarCollapsed} onClick={() => setSidebarCollapsed((current) => !current)}><Icon name="menu" size={17} /></button>
           <div className="breadcrumb">Workspace <span>/</span> <strong>{activePage}</strong></div>
           <div className="topbar-actions">
-            <label className="search-box">
-              <Icon name="search" size={17} />
-              <input aria-label="Search stocks" placeholder="Search stocks..." value={query} onChange={(event) => setQuery(event.target.value)} />
-              <kbd>⌘ K</kbd>
-            </label>
-            <button className="icon-button notification-button" aria-label="Notifications"><Icon name="bell" size={18} /><span /></button>
-            <span className="topbar-avatar">JD</span>
+            <GlobalSearch
+              onSelect={openStock}
+              watchlist={watchlist}
+              onToggleWatchlist={toggleWatchlist}
+              focusRequest={searchFocusRequest}
+            />
+            <span className="shell-data-status"><i /> Data sources by section</span>
+            <div className="shell-menu-anchor">
+              <button className="icon-button notification-button" aria-label="Notifications" aria-haspopup="true" aria-expanded={notificationsOpen} onClick={() => setNotificationsOpen((current) => !current)}><Icon name="bell" size={18} /></button>
+              {notificationsOpen && <div className="shell-popover" role="status"><strong>Notifications</strong><span>You&apos;re all caught up.</span></div>}
+            </div>
+            <div className="shell-menu-anchor">
+              <button className="topbar-profile" type="button" onClick={() => setProfileMenuOpen((current) => !current)} aria-label="Open profile and settings" aria-haspopup="true" aria-expanded={profileMenuOpen}><span className="topbar-avatar">MP</span><span>Profile</span><Icon name="chevron" size={13} /></button>
+              {profileMenuOpen && <div className="shell-popover profile-popover"><strong>MarketPilot</strong><button type="button" onClick={() => { setProfileMenuOpen(false); navigate('Settings') }}>Settings</button></div>}
+            </div>
           </div>
         </header>
 
+        {STOCK_UNIVERSE_ENABLED && <StockUniverse
+          visible={activePage === 'Stock Universe'}
+          onSelectStock={openStock}
+          watchlist={watchlist}
+          onToggleWatchlist={toggleWatchlist}
+        />}
         {activePage === 'Overview' ? (
           <div className="dashboard">
             <section className="page-heading">
@@ -212,14 +295,14 @@ function App() {
                 <div className="section-title-row"><div><h2>Watchlist</h2><p className="muted">Keep an eye on your favorites</p></div><button className="text-button" onClick={() => navigate('Watchlist')}>View all <span>→</span></button></div>
                 <div className="watchlist-table">
                   <div className="table-header"><span>ASSET</span><span>PRICE</span><span>24H CHANGE</span><span /></div>
-                  {filteredStocks.length > 0 ? filteredStocks.map((stock) => (
+                  {watchlist.length > 0 ? watchlist.slice(0, 4).map((stock) => (
                     <div className="stock-row" key={stock.symbol}>
-                      <div className="stock-name"><span className={`stock-logo ${stock.color}`}>{stock.initials}</span><span><strong>{stock.symbol}</strong><small>{stock.name}</small></span></div>
-                      <strong className="stock-price">{stock.price}</strong>
-                      <span className={`change ${stock.trend}`}>{stock.change}</span>
-                      <svg className={`row-sparkline ${stock.trend}`} viewBox="0 0 70 26" preserveAspectRatio="none" aria-hidden="true"><polyline points={stock.trend === 'up' ? '0,21 9,15 18,18 28,10 38,15 48,6 58,11 70,3' : '0,4 9,9 18,6 28,15 38,10 48,20 58,16 70,24'} /></svg>
+                      <button type="button" className="stock-name overview-watchlist-link" onClick={() => openStock(stock.symbol)}><span className="stock-logo">{stock.symbol.slice(0, 1)}</span><span><strong>{stock.symbol}</strong><small>{stock.companyName}</small></span></button>
+                      <strong className="stock-price">N/A</strong>
+                      <span className="change">N/A</span>
+                      <button type="button" className="text-button" onClick={() => openStock(stock.symbol)}>Analyze</button>
                     </div>
-                  )) : <p className="empty-search">No watchlist stocks match “{query}”.</p>}
+                  )) : <p className="empty-search">No saved stocks yet. Use a star in Stock Analysis or Stock Universe to add one.</p>}
                 </div>
               </article>
 
@@ -246,8 +329,39 @@ function App() {
             <footer className="dashboard-footer"><span>Market data is delayed by 15 minutes. For informational purposes only.</span><span>Made for smarter investing <span className="footer-heart">♥</span></span></footer>
           </div>
         ) : activePage === 'Stock Analysis' ? (
-          <StockAnalysis watchlist={watchlist} onToggleWatchlist={toggleWatchlist} />
-        ) : (
+          <StockAnalysis
+            key={selectedSymbol}
+            initialSymbol={selectedSymbol}
+            onSelectSymbol={openStock}
+            watchlist={watchlist}
+            onToggleWatchlist={toggleWatchlist}
+            activeViewProfile={activeProfile}
+            profiles={profiles}
+            onSelectProfile={(profileId) => stockAnalysisProfileService.setActiveProfile(profileId)}
+            onManageProfiles={openProfileManager}
+            onPaperTrade={openPaperTrading}
+          />
+        ) : activePage === 'Watchlist' ? (
+          <StockWatchlist
+            watchlist={watchlist}
+            onSelectStock={openStock}
+            onRemoveStock={(symbol) => watchlistService.removeFromWatchlist(symbol)}
+            onBrowseUniverse={() => navigate('Stock Universe')}
+            onSearchStocks={() => setSearchFocusRequest((count) => count + 1)}
+          />
+        ) : activePage === 'Settings' ? (
+          <SettingsPage initialSection={route.settingsSection} onOpenStockAnalysis={() => navigate('Stock Analysis')} />
+        ) : activePage === 'Paper Trading' ? (
+          <PaperTrading initialSymbol={selectedSymbol} onSelectSymbol={openStock} />
+        ) : activePage === 'Stock Universe' && !STOCK_UNIVERSE_ENABLED ? (
+          <section className="coming-soon" aria-labelledby="stock-universe-coming-soon">
+            <div className="coming-icon"><Icon name="screener" size={25} /></div>
+            <p className="eyebrow">CLOSED BETA</p>
+            <h1 id="stock-universe-coming-soon">Stock Universe is coming soon</h1>
+            <p className="heading-subtitle">Stock screening is temporarily unavailable while we complete data-quality and efficiency improvements.</p>
+            <button className="primary-button" onClick={() => navigate('Overview')}>Back to overview <span>→</span></button>
+          </section>
+        ) : activePage === 'Stock Universe' ? null : (
           <section className="coming-soon">
             <div className="coming-icon"><Icon name={navigation.find((item) => item.label === activePage)?.icon || 'settings'} size={25} /></div>
             <p className="eyebrow">MARKETPILOT WORKSPACE</p>

@@ -1,0 +1,29 @@
+.stock-watchlist-page { width: min(1540px, 100%); margin: 0 auto; padding: var(--mp-space-6) var(--mp-space-8) var(--mp-space-8); color: var(--mp-color-text); }
+.watchlist-page-header { margin-bottom: 20px; }
+.watchlist-breadcrumb { display: flex; gap: 8px; margin-bottom: 18px; color: #526579; font-size: 12px; }
+.watchlist-breadcrumb strong { color: #1d2d3e; font-weight: 600; }
+.watchlist-page-header h1 { display: flex; align-items: center; gap: 9px; font-size: 28px; font-weight: 600; }
+.watchlist-count { display: inline-grid; min-width: 24px; height: 24px; padding: 0 6px; place-items: center; border-radius: 12px; color: #0a6ed1; background: #eaf3fc; font-size: 12px; }
+.watchlist-table-card { overflow: hidden; border: 1px solid var(--mp-color-border); border-radius: 7px; background: #fff; box-shadow: var(--mp-elevation-1); }
+.watchlist-table-scroller { overflow: auto; }
+.watchlist-table { width: 100%; border-collapse: separate; border-spacing: 0; color: #1d2d3e; font-size: 12px; white-space: nowrap; }
+.watchlist-table thead { position: sticky; z-index: 1; top: 0; background: #f5f6f7; }
+.watchlist-table th { height: 39px; padding: 0 10px; border-bottom: 1px solid #c5cdd5; color: #354a5f; text-align: left; font-weight: 600; }
+.watchlist-table td { height: 45px; padding: 6px 10px; border-bottom: 1px solid #e5e8eb; }
+.watchlist-table tbody tr:hover { background: #f5faff; }
+.watchlist-company-link, .watchlist-ticker-link { padding: 0; border: 0; color: #0a6ed1; background: transparent; font: inherit; font-weight: 600; text-align: left; }
+.watchlist-company-link:hover, .watchlist-ticker-link:hover { text-decoration: underline; }
+.watchlist-ticker-link { font-weight: 700; }
+.watchlist-positive { color: #256f3a; }
+.watchlist-negative { color: #aa0808; }
+.watchlist-signal { display: inline-block; padding: 3px 7px; border-radius: 4px; background: #edf0f2; font-size: 10px; }
+.watchlist-remove { padding: 4px 8px; border: 1px solid #8997a8; border-radius: 4px; color: #354a5f; background: #fff; font-size: 11px; }
+.watchlist-remove:hover { border-color: #aa0808; color: #aa0808; }
+.watchlist-cache-note { margin: 0; padding: 10px 13px; border-top: 1px solid #d9e0e7; color: #526579; background: #fafbfc; font-size: 11px; }
+.watchlist-empty-state { display: grid; min-height: 260px; justify-items: center; align-content: center; padding: 30px 18px; border: 1px dashed #b9c5d0; border-radius: 7px; background: #fff; text-align: center; }
+.watchlist-empty-star { color: #0a6ed1; font-size: 38px; line-height: 1; }
+.watchlist-empty-state h2 { margin: 12px 0 0; color: #1d2d3e; font-size: 18px; }
+.watchlist-empty-state p { margin: 7px 0 17px; color: #526579; font-size: 13px; }
+.watchlist-empty-state > div { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.watchlist-disclaimer { margin: 13px 0 0; color: #526579; font-size: 11px; line-height: 1.5; }
+@media (max-width: 680px) { .stock-watchlist-page { padding: 17px 14px 24px; } .watchlist-page-header h1 { font-size: 23px; } }
