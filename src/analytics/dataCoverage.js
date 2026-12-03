@@ -27,8 +27,12 @@ export function buildCoverageReport({
     trailingPE: statusFor(fundamentals?.trailingPe),
     forwardPE: { status: fundamentals?.forwardPe == null ? 'UNAVAILABLE' : 'ESTIMATED', reason: fundamentals?.forwardPe == null ? 'The forecast EPS horizon is not verifiable.' : null },
     peg: { status: fundamentals?.peg == null ? 'UNAVAILABLE' : 'ESTIMATED', reason: fundamentals?.peg == null ? 'Comparable annual EPS estimates are unavailable.' : null },
-    epsGrowth: { status: 'AMBIGUOUS', reason: 'Historical EPS values are not confirmed as stock-split comparable.' },
-    epsCagr: { status: 'AMBIGUOUS', reason: 'Historical EPS values are not confirmed as stock-split comparable.' },
+    epsGrowth: fundamentals?.epsGrowth == null
+      ? { status: fundamentals?.dataUnavailableReasons?.epsGrowth ? 'AMBIGUOUS' : 'UNAVAILABLE', reason: fundamentals?.dataUnavailableReasons?.epsGrowth ?? 'Historical EPS growth is unavailable.' }
+      : { status: 'CALCULATED', reason: null },
+    epsCagr: fundamentals?.epsGrowth3Y == null
+      ? { status: fundamentals?.dataUnavailableReasons?.epsGrowth3Y ? 'AMBIGUOUS' : 'UNAVAILABLE', reason: fundamentals?.dataUnavailableReasons?.epsGrowth3Y ?? 'Historical EPS CAGR is unavailable.' }
+      : { status: 'CALCULATED', reason: null },
     revenueAnnual: statusFor(Array.isArray(annualFinancials) && annualFinancials.some((row) => row?.revenue != null) ? 1 : null),
     annualEPS: statusFor(Array.isArray(annualFinancials) && annualFinancials.some((row) => row?.dilutedEPS != null) ? 1 : null),
     earningsActual: statusFor(earnings?.epsActual),

@@ -274,7 +274,7 @@ test('Stock Universe SEC enrichment is opt-in and returns cached derived screeni
   assert.equal(body.data[0].data.secFundamentals.revenueGrowth, 0.2)
   assert.equal(body.data[0].metadata.sec.provider, 'SEC EDGAR')
   assert.equal(requestedHosts.filter((host) => host === 'www.sec.gov').length, 1)
-  assert.equal(requestedHosts.filter((host) => host === 'data.sec.gov').length, 1)
+  assert.equal(requestedHosts.filter((host) => host === 'data.sec.gov').length, 2)
 })
 
 test('US universe directory route uses paper Alpaca assets and returns active normalized assets', async () => {
@@ -666,6 +666,17 @@ test('financials use cached SEC Company Facts with a server-only User-Agent and 
     }
     if (url.hostname === 'data.sec.gov') {
       secRequests.push({ url, init, startedAt: Date.now() })
+      if (url.pathname.includes('/submissions/')) {
+        return Response.json({
+          filings: {
+            recent: {
+              form: ['10-K', '10-Q'],
+              accessionNumber: ['fixture-10k', 'fixture-10q'],
+              filingDate: ['2025-02-20', '2025-05-10'],
+            },
+          },
+        })
+      }
       assert.equal(url.pathname, '/api/xbrl/companyfacts/CIK0000050863.json')
       return Response.json(secFactsResponse())
     }
@@ -680,19 +691,21 @@ test('financials use cached SEC Company Facts with a server-only User-Agent and 
   assert.equal(response.status, 200)
   assert.equal(body.metadata.provider, 'SEC EDGAR')
   assert.equal(body.metadata.cik, '0000050863')
+  assert.equal(body.metadata.normalizedSchemaVersion, 3)
   assert.equal(body.data.data[0].form, '10-K')
   assert.equal(body.data.data[0].revenue, 600)
   assert.equal(body.data.data[0].sources.revenue.directOrCalculated, 'direct')
-  assert.equal(secRequests.length, 2)
+  assert.equal(body.data.data[0].sources.revenue.concept, 'RevenueFromContractWithCustomerExcludingAssessedTax')
+  assert.equal(secRequests.length, 3)
   assert.ok(secRequests.every(({ init }) => init.headers['User-Agent'] === 'MarketPilot/1.0 (market-data@example.com)'))
   assert.ok(secRequests[1].startedAt - secRequests[0].startedAt >= 200)
-  assert.equal(JSON.stringify(body).includes('RevenueFromContractWithCustomerExcludingAssessedTax'), false)
+  assert.equal(JSON.stringify(body).includes('RevenueFromContractWithCustomerExcludingAssessedTax'), true)
   assert.equal(JSON.stringify([body, quarterly]).includes('market-data@example.com'), false)
   assert.equal(JSON.stringify([body, quarterly]).includes('User-Agent'), false)
   assert.equal(quarterlyResponse.status, 200)
   assert.equal(quarterly.data.data[0].periodType, 'quarterly')
   assert.equal(quarterly.data.data.some((row) => row.fiscalYear === 2024 && row.fiscalQuarter === 1), true)
-  assert.equal(secRequests.length, 2)
+  assert.equal(secRequests.length, 3)
 })
 
 test('SEC financial cache serves stale normalized statements after a rate limit', async () => {

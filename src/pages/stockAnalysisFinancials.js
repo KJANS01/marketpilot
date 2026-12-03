@@ -74,3 +74,12 @@ export function createStockAnalysisRequestGuard(onResolve) {
     },
   }
 }
+
+export function getVisibleStockAnalysisSections(sectionOrder = [], enabledSections = new Set()) {
+  const seen = new Set()
+  return sectionOrder.filter((section) => {
+    if (!enabledSections.has(section) || seen.has(section)) return false
+    seen.add(section)
+    return true
+  })
+}

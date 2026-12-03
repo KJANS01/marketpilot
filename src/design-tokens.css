@@ -34,6 +34,10 @@
   --mp-shell-width-collapsed: 64px;
   --mp-breakpoint-tablet: 960px;
   --mp-breakpoint-mobile: 680px;
+  --mp-table-row-padding-y: 12px;
+  --mp-table-header-padding-y: 11px;
+  --mp-section-gap: 22px;
+  --mp-card-padding: 11px;
 }
 
 :root[data-theme='dark'] {
@@ -44,6 +48,7 @@
   --mp-color-input: #111827;
   --mp-color-text: #edf3fa;
   --mp-color-muted: #a9b7c8;
+  --mp-color-text-muted: #a9b7c8;
   --mp-color-border: #334155;
   --mp-color-blue-soft: #15385f;
   --mp-color-positive-soft: #173f2a;
@@ -59,4 +64,8 @@
   --mp-space-3: 8px;
   --mp-space-4: 12px;
   --mp-space-5: 16px;
+  --mp-table-row-padding-y: 6px;
+  --mp-table-header-padding-y: 7px;
+  --mp-section-gap: 14px;
+  --mp-card-padding: 7px;
 }

@@ -126,6 +126,25 @@ test('built-in profiles reset and restore operations preserve custom profiles', 
   assert.equal(service.getDefaultProfile().id, 'standard')
 })
 
+test('new presentation defaults merge safely into old profile configs', () => {
+  const { service, storage } = createService()
+  service.setActiveProfile('standard')
+  const saved = JSON.parse(storage.getItem('marketpilot.stock-analysis-profiles.v1'))
+  const standard = saved.profiles.find((profile) => profile.id === 'standard')
+  delete standard.config.periods
+  delete standard.config.technical
+  delete standard.config.transparency
+  delete standard.config.annualHistoryLength
+  storage.setItem('marketpilot.stock-analysis-profiles.v1', JSON.stringify(saved))
+  const restored = createStockAnalysisProfileService(storage)
+  restored.load()
+  const config = restored.getProfile('standard').config
+  assert.equal(config.annualHistoryLength, 10)
+  assert.equal(config.periods.growthPeriod, 'Latest FY')
+  assert.equal(config.technical.sma50, true)
+  assert.equal(config.transparency.showSources, true)
+})
+
 test('failed profile persistence is reported and does not change the in-memory profile state', () => {
   const { service, storage } = createService()
   const before = {

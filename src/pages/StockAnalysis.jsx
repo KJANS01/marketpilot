@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useState } from 'react'
-import { analyzeMarket, buildTechnicalReadings } from '../analytics/marketAnalysis.js'
+import { analyzeMarket, buildLongTermAssessment, buildTechnicalReadings } from '../analytics/marketAnalysis.js'
 import { calculateTechnicalIndicators } from '../analytics/technicalIndicators.js'
 import { calculateFinancialMetrics, compareComparablePeriods, enrichFundamentals, finiteOrNull } from '../analytics/financialMetrics.js'
 import { MarketDataError, marketDataService } from '../services/marketData/marketDataService.js'
 import { paperTradingService } from '../services/paperTradingService.js'
 import { TECHNICAL_METRICS } from '../services/stockAnalysisProfileService.js'
-import { createStockAnalysisRequestGuard, loadStockAnalysisData } from './stockAnalysisFinancials.js'
+import { createStockAnalysisRequestGuard, getVisibleStockAnalysisSections, loadStockAnalysisData } from './stockAnalysisFinancials.js'
 import { buildCoverageReport } from '../analytics/dataCoverage.js'
 import './StockAnalysis.css'
+import { t } from '../i18n.js'
+import { useAuth } from '../auth/AuthContext.jsx'
+import { publishOverviewResearchSnapshot } from './overviewResearchStore.js'
 
 const RANGES = ['1D', '1W', '1M', '3M', '6M', '1Y', '5Y']
 const EMPTY_ARRAY = []
@@ -24,7 +27,7 @@ const FUNDAMENTAL_FIELDS = [
   { label: 'Earnings yield', key: 'earningsYield', format: formatPercent },
   { label: 'EPS', key: 'eps', format: (value, currency) => formatMoney(value, currency) },
   { label: 'Revenue TTM', key: 'revenue', format: (value, currency) => formatMoney(value, currency, true) },
-  { label: 'Revenue growth', key: 'revenueGrowth', format: formatPercent },
+  { label: 'Revenue growth — period qualified', key: 'revenueGrowth', format: formatPercent },
   { label: 'Revenue growth · 3Y', key: 'revenueGrowth3Y', format: formatPercent },
   { label: 'Revenue growth · 5Y', key: 'revenueGrowth5Y', format: formatPercent },
   { label: 'EPS growth', key: 'epsGrowth', format: formatPercent },
@@ -35,10 +38,11 @@ const FUNDAMENTAL_FIELDS = [
   { label: 'Net income TTM', key: 'netIncome', format: (value, currency) => formatMoney(value, currency, true) },
   { label: 'Earnings growth', key: 'earningsGrowth', format: formatPercent },
   { label: 'Free cash flow TTM', key: 'freeCashFlow', format: (value, currency) => formatMoney(value, currency, true) },
+  { label: 'Capital expenditure TTM', key: 'capitalExpenditure', format: (value, currency) => formatMoney(value, currency, true) },
   { label: 'FCF growth YoY', key: 'freeCashFlowGrowth', format: formatPercent },
   { label: 'FCF yield', key: 'fcfYield', format: formatPercent },
   { label: 'Operating cash flow TTM', key: 'operatingCashFlow', format: (value, currency) => formatMoney(value, currency, true) },
-  { label: 'Cash conversion', key: 'cashConversion', format: formatPercent },
+  { label: 'Operating cash conversion', key: 'cashConversion', format: formatPercent },
   { label: 'Gross margin', key: 'grossMargin', format: formatPercent },
   { label: 'Operating margin', key: 'operatingMargin', format: formatPercent },
   { label: 'Net margin', key: 'netMargin', format: formatPercent },
@@ -50,7 +54,8 @@ const FUNDAMENTAL_FIELDS = [
   { label: 'Net debt', key: 'netDebt', format: (value, currency) => formatMoney(value, currency, true) },
   { label: 'Current ratio', key: 'currentRatio', format: formatRatio },
   { label: 'Quick ratio', key: 'quickRatio', format: formatRatio },
-  { label: 'Cash', key: 'cash', format: (value, currency) => formatMoney(value, currency, true) },
+  { label: 'Cash and cash equivalents', key: 'cash', format: (value, currency) => formatMoney(value, currency, true) },
+  { label: 'Cash & short-term investments', key: 'cashAndShortTermInvestments', format: (value, currency) => formatMoney(value, currency, true) },
   { label: 'Total debt', key: 'totalDebt', format: (value, currency) => formatMoney(value, currency, true) },
   { label: 'Dividend yield', key: 'dividendYield', format: formatPercent },
   { label: 'Dividend payout ratio', key: 'dividendPayoutRatio', format: formatPercent },
@@ -78,6 +83,8 @@ const FUNDAMENTAL_EXPLANATIONS = {
   epsGrowth3Y: 'Reported three-year EPS growth rate. Coverage varies by company.',
   epsGrowth5Y: 'Reported five-year EPS growth rate. Coverage varies by company.',
   freeCashFlow: 'Formula: operating cash flow minus absolute capital expenditure. SEC TTM free cash flow requires four consecutive reported quarters; missing statement inputs remain N/A.',
+  capitalExpenditure: 'Capital expenditure magnitude aggregated from four consecutive compatible SEC-reported quarters.',
+  cashAndShortTermInvestments: 'Cash and cash equivalents plus separately reported short-term investments.',
   fcfYield: 'Formula: SEC TTM free cash flow divided by current Finnhub market capitalization when both are available.',
   operatingCashFlow: 'Calculated from the provider cash-flow statement when the operating activities line is sufficiently clear.',
   cashConversion: 'Formula: operating cash flow divided by positive net income.',
@@ -193,6 +200,26 @@ function DataState({ title, message, action, onAction }) {
       <h2>{title}</h2>
       <p>{message}</p>
       {action && <button type="button" onClick={onAction}>{action}</button>}
+    </section>
+  )
+}
+
+function CoverageSummary({ coverage, profileConfig }) {
+  if (!coverage) return null
+  return (
+    <section className="stock-section" aria-label="Data Quality coverage summary">
+      <SectionHeading title="Data Quality" note="Canonical coverage summary" />
+      <details open={profileConfig?.transparency?.dataQualityDetails === true}>
+        <summary>{coverage.requiredMetricCount} metrics · {coverage.unresolvedMetrics?.length ?? 0} unresolved</summary>
+        {coverage.unresolvedMetrics?.length > 0 ? (
+          <table className="stock-fundamental-table">
+            <thead><tr><th>Metric</th><th>Status</th><th>Reason</th></tr></thead>
+            <tbody>{coverage.unresolvedMetrics.map((item) => (
+              <tr key={item.metric}><th>{item.metric}</th><td>{item.status}</td><td>{item.reason || 'No defensible value is available.'}</td></tr>
+            ))}</tbody>
+          </table>
+        ) : <p>All required metrics have a defensible value or an explicit status.</p>}
+      </details>
     </section>
   )
 }
@@ -318,7 +345,7 @@ function PaperTradeDialog({ symbol, companyName, quote, currency, onCancel, onCo
   )
 }
 
-function PriceChart({
+export function PriceChart({
   candles,
   range,
   onRangeChange,
@@ -447,7 +474,6 @@ function PriceChart({
               <strong>{formatChartDate(selectedCandle.timestamp, range)}</strong>
               <span>O {formatMoney(selectedCandle.open, currency)} · H {formatMoney(selectedCandle.high, currency)}</span>
               <span>L {formatMoney(selectedCandle.low, currency)} · C {formatMoney(selectedCandle.close, currency)}</span>
-              <span>Volume {formatVolume(selectedCandle.volume)}</span>
             </div>}
           </div>
           <div className="stock-chart-x-axis"><span>{formatChartDate(candles[0]?.timestamp, range)}</span><span>{formatChartDate(candles.at(-1)?.timestamp, range)}</span></div>
@@ -460,23 +486,38 @@ function PriceChart({
   )
 }
 
-function FundamentalGrid({ fundamentals, currency, error, profileConfig }) {
+export function FundamentalGrid({ fundamentals, currency, error, profileConfig }) {
   const enabledMetrics = new Set(profileConfig?.fundamentalMetrics ?? FUNDAMENTAL_FIELDS.map(({ key }) => key))
   const metricOrder = profileConfig?.fundamentalMetrics ?? FUNDAMENTAL_FIELDS.map(({ key }) => key)
+  const fieldValue = (field) => field.key === 'marketCap'
+    ? fundamentals?.canonicalMarketCap?.value ?? fundamentals?.marketCap ?? null
+    : field.key === 'cashAndShortTermInvestments'
+      ? fundamentals?.cashAndShortTermInvestments?.value ?? null
+      : fundamentals?.[field.key]
   const fields = FUNDAMENTAL_FIELDS
     .filter((field) => enabledMetrics.has(field.key))
+    .filter((field) => profileConfig?.transparency?.showUnavailable !== false
+      || fieldValue(field) != null)
     .sort((left, right) => metricOrder.indexOf(left.key) - metricOrder.indexOf(right.key))
   const groups = [
     ['Valuation', ['marketCap', 'enterpriseValue', 'trailingPe', 'forwardPe', 'peg', 'priceSales', 'priceBook', 'evEbitda', 'fcfYield']],
     ['Growth', ['revenueGrowth', 'epsGrowth', 'operatingIncomeGrowth', 'netIncomeGrowth', 'freeCashFlowGrowth', 'revenueGrowth3Y', 'revenueGrowth5Y', 'epsGrowth3Y', 'epsGrowth5Y']],
     ['Profitability', ['grossMargin', 'operatingMargin', 'netMargin', 'fcfMargin', 'roe', 'roic']],
-    ['Financial health', ['cash', 'totalDebt', 'netDebt', 'debtEquity', 'currentRatio', 'quickRatio']],
-    ['Cash flow', ['operatingCashFlow', 'freeCashFlow', 'fcfMargin', 'fcfYield', 'cashConversion']],
+    ['Financial health', ['cash', 'cashAndShortTermInvestments', 'totalDebt', 'netDebt', 'debtEquity', 'currentRatio', 'quickRatio']],
+    ['Cash flow', ['operatingCashFlow', 'capitalExpenditure', 'freeCashFlow', 'fcfMargin', 'fcfYield', 'cashConversion']],
     ['Shareholder returns', ['dividendYield', 'dividendPayoutRatio', 'dividendGrowth5Y']],
   ]
   return (
     <section className="stock-section">
-      <SectionHeading title="Key fundamentals" note="Tables distinguish provider-reported and MarketPilot-calculated values." />
+      <SectionHeading title={t('Key fundamentals')} note="Tables distinguish provider-reported and MarketPilot-calculated values." />
+      {profileConfig?.transparency?.showPeriods !== false
+        && (fundamentals?.financialHealthAsOf || fundamentals?.balanceSheetPeriod) && (
+        <p className="stock-inline-note" data-testid="financial-health-as-of">
+          {fundamentals?.financialHealthAsOf
+            ? `${t('Financial Health metrics as of')} ${fundamentals.financialHealthAsOf}${profileConfig?.transparency?.showSources === false ? '.' : ` · ${fundamentals.balanceSheetProvider ?? 'SEC EDGAR'}.`}`
+            : `${t('Financial Health metrics use the')} ${fundamentals.balanceSheetPeriod} ${t('balance-sheet series; report date unavailable.')}`}
+        </p>
+      )}
       {error && <p className="stock-inline-warning" role="status">{errorText(error)} Fundamental metrics may be incomplete.</p>}
       {!fundamentals && !error && <p className="stock-inline-warning" role="status">Fundamental data is unavailable.</p>}
       <div className="stock-fundamental-tables">
@@ -489,27 +530,39 @@ function FundamentalGrid({ fundamentals, currency, error, profileConfig }) {
               <table className="stock-fundamental-table">
                 <thead><tr><th scope="col">Metric</th><th scope="col">Current</th><th scope="col">Status</th></tr></thead>
                 <tbody>{rows.map((field) => {
-                  const value = field.key === 'marketCap'
-                    ? fundamentals?.canonicalMarketCap?.value ?? fundamentals?.marketCap ?? null
-                    : fundamentals?.[field.key]
+                  const value = fieldValue(field)
                   const calculated = fundamentals?.calculatedFields?.includes(field.key)
                   const reason = fundamentals?.dataUnavailableReasons?.[field.key]
-                  const status = calculated ? 'Calculated' : value == null ? 'Unavailable' : 'Reported'
+                  const status = calculated ? 'Calculated'
+                    : value == null ? 'Unavailable'
+                      : field.key === 'debtEquity' && fundamentals?.debtEquityStatus === 'PROVIDER_REPORTED'
+                        ? 'Provider reported' : 'Reported'
                   return (
                     <tr key={field.key}>
                       <th scope="row">
-                        {field.label}
-                        {profileConfig?.explanations?.fundamentals !== 'hidden' && (
+                        {field.key === 'revenueGrowth'
+                          ? `${profileConfig?.periods?.growthPeriod ? `Revenue growth — ${profileConfig.periods.growthPeriod}` : (fundamentals?.revenueGrowthLabel || 'Revenue growth — unavailable')}`
+                          : field.label}
+                          {profileConfig?.explanations?.fundamentals !== 'hidden'
+                            && profileConfig?.transparency?.showCalculation !== false
+                            && profileConfig?.transparency?.showCalculations !== false
+                            && (
                           <details className="stock-metric-definition">
                             <summary aria-label={`Definition: ${field.label}`}>i</summary>
                             <p>{FUNDAMENTAL_EXPLANATIONS[field.key] || 'Financial metric. Coverage and calculation conventions vary by provider.'}</p>
-                            {fundamentals?.dataSources?.[field.key] && <p><strong>Source:</strong> {fundamentals.dataSources[field.key]}</p>}
+                            {profileConfig?.transparency?.showSources !== false && fundamentals?.dataSources?.[field.key] && <p><strong>Source:</strong> {fundamentals.dataSources[field.key]}</p>}
                             {reason && <p><strong>Reason:</strong> {reason}</p>}
                           </details>
                         )}
                       </th>
-                      <td title={reason || undefined}>{field.format(value, currency)}</td>
-                      <td><span className={`stock-value-status ${status.toLowerCase()}`}>{status}</span></td>
+                      <td title={reason || undefined} aria-label={value == null && reason ? `${field.label}: N/A. ${reason}` : undefined}>
+                        {field.format(value, currency)}
+                        {value == null && reason && profileConfig?.transparency?.showCalculations !== false
+                          && <small className="stock-value-reason">{reason}</small>}
+                      </td>
+                      <td>{profileConfig?.transparency?.showQuality !== false
+                        ? <span className={`stock-value-status ${status.toLowerCase().replaceAll(' ', '-')}`}>{status}</span>
+                        : <span aria-label={status}>·</span>}</td>
                     </tr>
                   )
                 })}</tbody>
@@ -533,8 +586,20 @@ export function FinancialStatementResults({
   options = {},
   financialRows,
 }) {
-  const annualRows = compareComparablePeriods(annualFinancials, 'annual')
-  const quarterlyRows = compareComparablePeriods(quarterlyFinancials, 'quarterly')
+  const validPeriods = (rows, type) => {
+    const unique = new Map()
+    for (const row of [...(Array.isArray(rows) ? rows : [])]
+      .filter((item) => item?.periodEnd && Number.isInteger(item?.fiscalYear))
+      .sort((left, right) => String(right.periodEnd).localeCompare(String(left.periodEnd)))) {
+      const periodId = type === 'annual'
+        ? String(row.fiscalYear)
+        : `${row.fiscalYear}:${row.fiscalQuarter ?? 'unknown'}`
+      if (!unique.has(periodId)) unique.set(periodId, row)
+    }
+    return [...unique.values()]
+  }
+  const annualRows = compareComparablePeriods(validPeriods(annualFinancials, 'annual'), 'annual')
+  const quarterlyRows = compareComparablePeriods(validPeriods(quarterlyFinancials, 'quarterly'), 'quarterly')
   const allMetrics = [
     ['revenue', 'Revenue'],
     ['grossProfit', 'Gross profit'],
@@ -563,40 +628,54 @@ export function FinancialStatementResults({
     trendCharts: true,
     ...options,
   }
+  const visibleAnnualRows = annualRows
+    .filter((row) => row?.periodEnd && Number.isInteger(row?.fiscalYear))
+    .slice(0, settings.annualHistoryLength ?? 10)
+  const visibleQuarterlyRows = quarterlyRows
+    .filter((row) => row?.periodEnd && Number.isInteger(row?.fiscalYear))
+    .slice(0, 8)
+  const isAvailable = (key, rows) => rows.some((row) => Number.isFinite(row?.[key]))
+  const visibleMetrics = metrics.filter(([key]) => settings.transparency?.showUnavailable !== false
+    || isAvailable(key, [...visibleAnnualRows, ...visibleQuarterlyRows]))
   const financialProvider = annualMetadata?.provider ?? quarterlyMetadata?.provider ?? 'Unavailable'
   const financialStale = annualMetadata?.stale === true || quarterlyMetadata?.stale === true
   const secFallback = financialProvider.toLowerCase() === 'finnhub'
     && Boolean(annualMetadata?.fallbackReason || quarterlyMetadata?.fallbackReason)
   const periodSource = (row) => {
+    if (settings.transparency?.showSources === false && settings.transparency?.showPeriods === false) return null
     const sources = Object.values(row?.sources ?? {}).filter((source) => source?.form)
     const source = sources[0] ?? null
     const form = source?.form ?? row?.form ?? (row?.periodType === 'quarterly' ? '10-Q' : '10-K')
+    const showSources = settings.transparency?.showSources !== false
+    const showPeriods = settings.transparency?.showPeriods !== false
+    const showCalculations = settings.transparency?.showCalculations !== false
     const provenance = [
-      ['Provider', 'SEC EDGAR'],
-      ['Filing form', form],
-      ['Period end', source?.periodEnd ?? row?.periodEnd],
-      ['Filing date', source?.filedAt ?? row?.filedAt],
-      ['Accession number', source?.accessionNumber ?? row?.accessionNumber],
-      ['Direct/calculated', source?.directOrCalculated ?? row?.directOrCalculated ?? 'reported'],
+      ...(showSources ? [['Provider', 'SEC EDGAR'], ['Filing form', form]] : []),
+      ...(showPeriods ? [['Period end', source?.periodEnd ?? row?.periodEnd], ['Filing date', source?.filedAt ?? row?.filedAt]] : []),
+      ...(showSources ? [['Accession number', source?.accessionNumber ?? row?.accessionNumber]] : []),
+      ...(showCalculations ? [['Direct/calculated', source?.directOrCalculated ?? row?.directOrCalculated ?? 'reported']] : []),
     ]
-    const sourceSummary = source
-      ? `${[...new Set(sources.map((item) => item.accessionNumber).filter(Boolean))].length > 1 ? 'SEC' : 'SEC'} · ${form}`
-      : financialProvider
+    const sourceSummary = showSources
+      ? source ? `SEC · ${form}` : financialProvider
+      : showPeriods ? 'Period details' : null
+    if (sourceSummary === null) return null
     return (
       <details className={`stock-financial-source-details${settings.sourceBadges ? '' : ' compact'}`}>
         <summary aria-label={`Source details for FY${row?.fiscalYear ?? ''}${row?.fiscalQuarter ? ` Q${row.fiscalQuarter}` : ''}`}>{sourceSummary}</summary>
         <dl>{provenance.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value || 'Unavailable'}</dd></div>)}</dl>
-        {sources.some((item) => item.derivedFrom?.length > 0) && <p>One or more values are calculated from aligned SEC filings.</p>}
+        {showCalculations && sources.some((item) => item.derivedFrom?.length > 0) && <p>One or more values are calculated from aligned SEC filings.</p>}
       </details>
     )
   }
-  const renderTable = (rows, type) => (
+  const renderTable = (rows, type) => {
+    const renderRows = type === 'annual' ? visibleAnnualRows : visibleQuarterlyRows
+    return (
     <div className="stock-financial-table-wrap">
       <table className="stock-financial-table">
         <thead>
           <tr>
             <th scope="col">Metric</th>
-            {rows.slice(0, 6).map((row) => (
+            {renderRows.map((row) => (
               <th scope="col" key={`${row.fiscalYear}-${row.fiscalQuarter ?? 'annual'}-${row.periodEnd}`}>
                 {type === 'quarterly' ? `Q${row.fiscalQuarter || 'N/A'} FY${row.fiscalYear || 'N/A'}` : `FY${row.fiscalYear || 'N/A'}`}
                 <span className="stock-financial-column-source">{periodSource(row)}</span>
@@ -605,10 +684,10 @@ export function FinancialStatementResults({
           </tr>
         </thead>
         <tbody>
-          {metrics.map(([key, label]) => (
+          {visibleMetrics.map(([key, label]) => (
             <tr key={key}>
               <th scope="row">{label}</th>
-              {rows.slice(0, 6).map((row) => (
+              {renderRows.map((row) => (
                 <td key={`${key}-${row.fiscalYear}-${row.fiscalQuarter ?? 'annual'}-${row.periodEnd}`}>
                   <span title={row?.unavailableReasons?.[key] || undefined} aria-label={row?.unavailableReasons?.[key]
                     ? `${label}: N/A. ${row.unavailableReasons[key]}`
@@ -617,6 +696,8 @@ export function FinancialStatementResults({
                       ? formatNumber(Number.isFinite(row[key]) ? row[key] : null)
                       : formatMoney(Number.isFinite(row[key]) ? row[key] : null, currency, true)}
                   </span>
+                  {settings.transparency?.showCalculations !== false && row?.unavailableReasons?.[key]
+                    && <small className="stock-value-reason">{row.unavailableReasons[key]}</small>}
                 </td>
               ))}
             </tr>
@@ -624,7 +705,8 @@ export function FinancialStatementResults({
         </tbody>
       </table>
     </div>
-  )
+    )
+  }
   const renderComparison = (rows, type) => (
     <div className="stock-financial-table-wrap">
       <table className="stock-financial-table stock-financial-comparison">
@@ -639,7 +721,7 @@ export function FinancialStatementResults({
           </tr>
         </thead>
         <tbody>
-          {metrics.map(([key, label]) => {
+          {visibleMetrics.map(([key, label]) => {
             const latest = rows[0] ?? null
             const prior = latest?.priorComparable ?? null
             const previousQuarter = latest?.previousQuarter ?? null
@@ -665,12 +747,12 @@ export function FinancialStatementResults({
   )
 
   const trendCards = [
-    ['Revenue', annualRows, 'revenue', (value) => formatMoney(value, currency, true)],
-    ['Diluted EPS', annualRows, 'dilutedEPS', (value) => formatNumber(value)],
-    ['Free cash flow', annualRows, 'freeCashFlow', (value) => formatMoney(value, currency, true)],
-    ['Gross margin', annualRows, 'grossMargin', (value) => formatPercent(value)],
-    ['Operating margin', annualRows, 'operatingMargin', (value) => formatPercent(value)],
-    ['Net margin', annualRows, 'netMargin', (value) => formatPercent(value)],
+    ['Revenue', 'revenue', (value) => formatMoney(value, currency, true)],
+    ['Diluted EPS', 'dilutedEPS', (value) => formatNumber(value)],
+    ['Free cash flow', 'freeCashFlow', (value) => formatMoney(value, currency, true)],
+    ['Gross margin', 'grossMargin', (value) => formatPercent(value)],
+    ['Operating margin', 'operatingMargin', (value) => formatPercent(value)],
+    ['Net margin', 'netMargin', (value) => formatPercent(value)],
   ]
   const sparkPoints = (rows, key) => {
     const values = [...rows].reverse()
@@ -690,11 +772,11 @@ export function FinancialStatementResults({
   return (
     <section className="stock-section stock-financial-results">
       <SectionHeading title="Financial statements" note={`${financialProvider} reported periods; YoY compares aligned fiscal periods${secFallback ? ' · SEC unavailable; Finnhub fallback' : ''}${financialStale ? ' · STALE cache' : ''}.`} />
-      {settings.trendCharts && annualRows.length > 0 && (
+      {settings.trendCharts && visibleAnnualRows.length > 0 && (
         <div className="stock-financial-trends" aria-label="Available annual financial trends">
-          {trendCards.map(([label, rows, key, formatter]) => {
-            const points = sparkPoints(rows, key)
-            const latest = rows.find((row) => Number.isFinite(row[key]))?.[key]
+          {trendCards.map(([label, key, formatter]) => {
+            const points = sparkPoints(visibleAnnualRows, key)
+            const latest = visibleAnnualRows.find((row) => Number.isFinite(row[key]))?.[key]
             return (
               <article className="stock-financial-trend-card" key={label}>
                 <span>{label}</span>
@@ -711,23 +793,32 @@ export function FinancialStatementResults({
         <details open>
           <summary>Annual statements</summary>
           {annualError && <p className="stock-inline-warning" role="status">{errorText(annualError)} Annual statement history is unavailable.</p>}
-          {annualRows.length ? <>
-            {settings.annualSummary && renderComparison(annualRows, 'annual')}
-            {settings.annualMatrix && renderTable(annualRows, 'annual')}
+          {visibleAnnualRows.length ? <>
+            {settings.annualHistoryLength && <p className="stock-financial-empty">Showing {visibleAnnualRows.length} of up to {settings.annualHistoryLength} validated fiscal years.</p>}
+            {settings.annualSummary && renderComparison(visibleAnnualRows, 'annual')}
+            {settings.annualMatrix && renderTable(visibleAnnualRows, 'annual')}
             {!settings.annualSummary && !settings.annualMatrix && <p className="stock-financial-empty">Annual tables are hidden in this profile.</p>}
           </> : <p className="stock-financial-empty">No annual reported-period data is available.</p>}
         </details>
         <details>
           <summary>Quarterly statements</summary>
           {quarterlyError && <p className="stock-inline-warning" role="status">{errorText(quarterlyError)} Quarterly statement history is unavailable.</p>}
-          {quarterlyRows.length ? <>
-            {settings.quarterlySummary && renderComparison(quarterlyRows, 'quarterly')}
-            {settings.quarterlyMatrix && renderTable(quarterlyRows, 'quarterly')}
+          {visibleQuarterlyRows.length ? <>
+            {settings.quarterlySummary && renderComparison(visibleQuarterlyRows, 'quarterly')}
+            {settings.quarterlyMatrix && renderTable(visibleQuarterlyRows, 'quarterly')}
             {!settings.quarterlySummary && !settings.quarterlyMatrix && <p className="stock-financial-empty">Quarterly tables are hidden in this profile.</p>}
           </> : <p className="stock-financial-empty">No quarterly reported-period data is available.</p>}
         </details>
       </div>
     </section>
+  )
+}
+
+export function StockAnalysisProfileSection({ section, density, children }) {
+  return (
+    <div id={`stock-profile-section-${section}`} className={`stock-profile-section${density === 'compact' ? ' compact' : ''}`}>
+      {children}
+    </div>
   )
 }
 
@@ -774,7 +865,7 @@ function TechnicalGrid({ readings, indicators, error, stale, currency, profileCo
   )
 }
 
-function AnalysisPanel({ analysis, options = {}, showSnapshot = true, showFactors = true }) {
+function AnalysisPanel({ analysis, assessment, options = {}, showSnapshot = true, showFactors = true }) {
   const sections = [
     { title: 'Bullish factors', key: 'bullishFactors', tone: 'bullish' },
     { title: 'Bearish factors', key: 'bearishFactors', tone: 'bearish' },
@@ -784,13 +875,22 @@ function AnalysisPanel({ analysis, options = {}, showSnapshot = true, showFactor
   return (
     <div className="stock-analysis-panels">
       {showSnapshot && <section className="stock-section">
-      <SectionHeading title="MarketPilot snapshot" note="Transparent rules applied to available data; no prediction." />
+      <SectionHeading title={t('Long-term investment assessment')} note="Separate dimensions; informational only, not a recommendation." />
       <div className="stock-signal-banner">
-        {options.signal !== false && <>
-        <div className={`stock-signal-value ${(analysis.signal || 'unavailable').toLowerCase().replaceAll(' ', '-')}`}>
-          <span>Overall signal</span><strong>{analysis.signal || 'Unavailable'}</strong>
+        {assessment?.dimensions ? (
+          <div className="stock-assessment-dimensions">
+            {assessment.dimensions.map((item) => (
+              <article className="stock-assessment-dimension" key={item.category}>
+                <span>{item.label}</span><strong>{item.state}</strong><small>{item.detail}</small>
+              </article>
+            ))}
+            <p className="stock-assessment-narrative">{assessment.narrative}</p>
+          </div>
+        ) : options.signal !== false && <>
+        <div className="stock-signal-value unavailable">
+          <span>Overall signal</span><strong>Insufficient Data</strong>
         </div>
-        <p>This signal summarizes available rules; it is not a forecast or recommendation.</p>
+        <p>Available evidence is insufficient for a directional assessment.</p>
         </>}
         {options.why !== false && <details className="stock-why-signal">
           <summary>Why this signal?</summary>
@@ -823,7 +923,7 @@ function AnalysisPanel({ analysis, options = {}, showSnapshot = true, showFactor
   )
 }
 
-function EarningsSection({ earnings, analyst, coverage, error, currency }) {
+function EarningsSection({ earnings, analyst, error, currency }) {
   return (
     <section className="stock-section">
       <SectionHeading title="Earnings" note="Reported values and estimated calendar values remain separate." />
@@ -872,12 +972,6 @@ function EarningsSection({ earnings, analyst, coverage, error, currency }) {
               </table>
             </div>
           </div>
-          {coverage?.unresolvedMetrics?.length > 0 && (
-            <details className="stock-metric-definition">
-              <summary>Data coverage: {coverage.requiredMetricCount} metrics</summary>
-              <p>{coverage.unresolvedMetrics.length} unresolved metrics; correctness takes precedence over completeness.</p>
-            </details>
-          )}
         </div>
         </>
       ) : <p className="stock-financial-empty">Earnings information is unavailable.</p>}
@@ -926,7 +1020,14 @@ function StockAnalysis({
   onPaperTrade,
 }) {
   const symbol = initialSymbol
-  const profileConfig = activeViewProfile?.config
+  const { preferences } = useAuth()
+  const baseProfileConfig = activeViewProfile?.config
+  const profileConfig = useMemo(() => baseProfileConfig ? {
+    ...baseProfileConfig,
+    density: preferences?.density || baseProfileConfig.density,
+    periods: { ...baseProfileConfig.periods, ...(preferences?.stock_analysis_config?.periods ?? {}) },
+    transparency: { ...baseProfileConfig.transparency, ...(preferences?.stock_analysis_config?.transparency ?? {}) },
+  } : baseProfileConfig, [baseProfileConfig, preferences])
   const [searchValue, setSearchValue] = useState('')
   const [searchResult, setSearchResult] = useState(null)
   const [searchSubmitting, setSearchSubmitting] = useState(false)
@@ -1080,7 +1181,22 @@ function StockAnalysis({
   const indicators = useMemo(() => calculateTechnicalIndicators(indicatorCandles), [indicatorCandles])
   const technicalReadings = useMemo(() => buildTechnicalReadings(quote, indicators), [quote, indicators])
   const analysis = useMemo(() => analyzeMarket({ quote, fundamentals: enrichedFundamentals, indicators }), [quote, enrichedFundamentals, indicators])
+  const assessment = useMemo(() => buildLongTermAssessment({ quote, fundamentals: enrichedFundamentals, indicators }), [quote, enrichedFundamentals, indicators])
   const isInWatchlist = watchlist.some((item) => item.symbol === symbol)
+
+  useEffect(() => {
+    if (!quote || !assessment || !coverageReport) return
+    const annualRows = compareComparablePeriods(calculatedPeriods, 'annual')
+    publishOverviewResearchSnapshot({
+      symbol,
+      assessment,
+      fundamentals: {
+        trailingPe: enrichedFundamentals?.trailingPe ?? null,
+      },
+      latestAnnual: annualRows.find((row) => row.periodType === 'annual') ?? null,
+      coverage: coverageReport,
+    })
+  }, [symbol, quote, assessment, enrichedFundamentals, calculatedPeriods, coverageReport])
 
   async function submitSearch(event) {
     event.preventDefault()
@@ -1154,8 +1270,13 @@ function StockAnalysis({
   ].filter((result) => result?.metadata?.stale).length
   const enabledSections = new Set(profileConfig?.sections ?? ['quote', 'chart', 'snapshot', 'factors', 'fundamentals', 'financials', 'technicals', 'company', 'earnings', 'news'])
   const sectionOrder = profileConfig?.sectionOrder ?? ['quote', 'chart', 'snapshot', 'factors', 'fundamentals', 'financials', 'technicals', 'company', 'earnings', 'news']
+  const visibleSections = getVisibleStockAnalysisSections(sectionOrder, enabledSections)
   const chartOptions = profileConfig?.chart ?? {}
-  const financialOptions = profileConfig?.financials ?? {}
+  const financialOptions = {
+    ...(profileConfig?.financials ?? {}),
+    annualHistoryLength: preferences?.stock_analysis_config?.annualHistoryLength ?? profileConfig?.annualHistoryLength,
+    transparency: profileConfig?.transparency,
+  }
   const renderProfileSection = (section) => {
     if (!enabledSections.has(section)) return null
     if (section === 'quote') return (
@@ -1196,6 +1317,7 @@ function StockAnalysis({
       <AnalysisPanel
         key={section}
         analysis={analysis}
+        assessment={assessment}
         options={profileConfig?.analysis}
         showSnapshot={section === 'snapshot'}
         showFactors={section === 'factors'}
@@ -1205,6 +1327,7 @@ function StockAnalysis({
     if (section === 'financials') return <FinancialStatementResults key={section} annualFinancials={annualFinancials} quarterlyFinancials={quarterlyFinancials} annualError={stockData?.errors?.annualFinancials} quarterlyError={stockData?.errors?.quarterlyFinancials} annualMetadata={stockData?.annualFinancials?.metadata} quarterlyMetadata={stockData?.quarterlyFinancials?.metadata} currency={currency} options={financialOptions} financialRows={profileConfig?.financialRows} />
     if (section === 'technicals') return <TechnicalGrid key={section} readings={technicalReadings} indicators={indicators} error={indicatorError} stale={indicatorStale} currency={currency} profileConfig={profileConfig} />
     if (section === 'earnings') return <EarningsSection key={section} earnings={earnings} analyst={analyst} coverage={coverageReport} error={stockData?.errors?.earnings} currency={currency} />
+    if (section === 'dataQuality') return <CoverageSummary key={section} coverage={coverageReport} profileConfig={profileConfig} />
     if (section === 'news') return <NewsSection key={section} news={news} metadata={stockData?.news?.metadata || metadata} error={stockData?.errors?.news} options={profileConfig?.news} />
     return null
   }
@@ -1259,10 +1382,10 @@ function StockAnalysis({
           onStartDraft={() => onPaperTrade?.(symbol)}
         />
       )}
-      {sectionOrder.filter((section) => enabledSections.has(section)).map((section) => (
-        <div id={`stock-profile-section-${section}`} className={`stock-profile-section${profileConfig?.density === 'compact' ? ' compact' : ''}`} key={section}>
+      {visibleSections.map((section) => (
+        <StockAnalysisProfileSection key={section} section={section} density={profileConfig?.density}>
           {renderProfileSection(section)}
-        </div>
+        </StockAnalysisProfileSection>
       ))}
       {stockData?.errors?.marketStatus && <p className="stock-inline-warning" role="status">{errorText(stockData.errors.marketStatus)} Status is inferred only if the quote metadata supplies it.</p>}
       <footer className="stock-page-disclaimer">MarketPilot analysis and indicator readings are informational and educational only, not financial advice. Provider figures may be delayed or incomplete; demo fixtures are synthetic when explicitly enabled.</footer>

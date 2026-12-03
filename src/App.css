@@ -526,3 +526,33 @@ h1 { margin: 0; color: #1d2b40; font-size: 25px; font-weight: 650; letter-spacin
   .table-header, .stock-row { grid-template-columns: minmax(96px, 1.2fr) minmax(54px, .7fr) minmax(72px, .8fr) 38px; gap: 4px; }
   .row-sparkline { width: 38px; }
 }
+
+:root[data-theme='dark'] .card,
+:root[data-theme='dark'] .index-card,
+:root[data-theme='dark'] .settings-shell,
+:root[data-theme='dark'] .settings-content,
+:root[data-theme='dark'] .settings-categories,
+:root[data-theme='dark'] .settings-placeholder,
+:root[data-theme='dark'] .stock-card,
+:root[data-theme='dark'] .stock-quote-card,
+:root[data-theme='dark'] .stock-paper-dialog {
+  background: var(--mp-color-surface);
+  border-color: var(--mp-color-border);
+  color: var(--mp-color-text);
+}
+:root[data-theme='dark'] .table-header,
+:root[data-theme='dark'] .stock-row,
+:root[data-theme='dark'] .mover-row,
+:root[data-theme='dark'] .allocation-card,
+:root[data-theme='dark'] .portfolio-card {
+  border-color: var(--mp-color-border);
+}
+:root[data-theme='dark'] .muted,
+:root[data-theme='dark'] .heading-subtitle,
+:root[data-theme='dark'] .workspace-label,
+:root[data-theme='dark'] .breadcrumb,
+:root[data-theme='dark'] .card-kicker,
+:root[data-theme='dark'] .chart-x-labels,
+:root[data-theme='dark'] .chart-y-labels {
+  color: var(--mp-color-muted);
+}

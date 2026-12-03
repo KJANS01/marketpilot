@@ -1,16 +1,20 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  canonicalCash,
+  canonicalLiquidity,
   calculateCagr,
   calculateYoy,
   calculateFinancialMetrics,
   calculateTtmMetrics,
+  calculateTtmDiagnostic,
   compareComparablePeriods,
   enrichFundamentals,
 } from '../src/analytics/financialMetrics.js'
 import { normalizeFundamentals, normalizeEarnings, normalizeRecommendationTrend, normalizePeers } from '../src/services/marketData/providers/finnhubProvider.js'
 import { reconcileCandidates } from '../src/analytics/dataReconciliation.js'
 import { buildCoverageReport } from '../src/analytics/dataCoverage.js'
+import { buildLongTermAssessment } from '../src/analytics/marketAnalysis.js'
 
 test('comparable annual and quarterly YoY periods are matched correctly', () => {
   const annual = calculateFinancialMetrics([
@@ -44,6 +48,8 @@ test('SEC financial metrics calculate aligned growth, FCF, ratios and TTM withou
       capitalExpenditure: 20,
       totalDebt: 120,
       totalCash: 80,
+      cashAndEquivalents: 60,
+      shortTermInvestments: 20,
       currentAssets: 300,
       currentLiabilities: 150,
       shareholdersEquity: 200,
@@ -73,11 +79,52 @@ test('SEC financial metrics calculate aligned growth, FCF, ratios and TTM withou
   assert.equal(currencyMismatch[0].revenueYoy, null)
 })
 
+test('growth assessment separates revenue growth from deteriorating or improving losses', () => {
+  const worsening = buildLongTermAssessment({
+    quote: { price: 10 },
+    fundamentals: {
+      revenueGrowth: 4,
+      operatingIncomeGrowth: -0.3,
+      netIncomeGrowth: -0.5,
+    },
+    indicators: {},
+  })
+  assert.equal(worsening.dimensions.find((item) => item.category === 'growth').state, 'Mixed')
+
+  const improving = buildLongTermAssessment({
+    quote: { price: 10 },
+    fundamentals: {
+      revenueGrowth: 4,
+      operatingIncomeGrowth: 0.2,
+      netIncomeGrowth: 0.1,
+    },
+    indicators: {},
+  })
+  assert.equal(improving.dimensions.find((item) => item.category === 'growth').state, 'Strong')
+})
+
+test('TTM diagnostic reports insufficient quarters and period gaps generically', () => {
+  const insufficient = calculateTtmDiagnostic([
+    { periodType: 'quarterly', fiscalYear: 2026, fiscalQuarter: 1, revenue: 100 },
+  ])
+  assert.equal(insufficient.code, 'INSUFFICIENT_QUARTERS')
+  const gap = calculateTtmDiagnostic([
+    { periodType: 'quarterly', fiscalYear: 2025, fiscalQuarter: 1, periodEnd: '2025-03-31' },
+    { periodType: 'quarterly', fiscalYear: 2025, fiscalQuarter: 3, periodEnd: '2025-09-30' },
+    { periodType: 'quarterly', fiscalYear: 2025, fiscalQuarter: 4, periodEnd: '2025-12-31' },
+    { periodType: 'quarterly', fiscalYear: 2026, fiscalQuarter: 1, periodEnd: '2026-03-31' },
+  ])
+  assert.equal(gap.code, 'PERIOD_GAP')
+  assert.match(gap.reason, /Period gap\/overlap: 2025-03-31 to 2025-09-30 spans 183 days/)
+})
+
 test('TTM only sums four consecutive compatible quarters and calculates FCF yield inputs', () => {
+  const quarterEnds = ['2025-03-31', '2025-06-30', '2025-09-30', '2025-12-31']
   const quarterly = [1, 2, 3, 4].map((fiscalQuarter) => ({
     periodType: 'quarterly',
     fiscalYear: 2025,
     fiscalQuarter,
+    periodEnd: quarterEnds[fiscalQuarter - 1],
     currency: 'USD',
     revenue: 100,
     grossProfit: 50,
@@ -102,10 +149,12 @@ test('TTM only sums four consecutive compatible quarters and calculates FCF yiel
 })
 
 test('SEC-derived fundamentals use TTM values and retain unavailable ROE without opening equity', () => {
+  const quarterEnds = ['2025-03-31', '2025-06-30', '2025-09-30', '2025-12-31']
   const periods = [1, 2, 3, 4].map((fiscalQuarter) => ({
     periodType: 'quarterly',
     fiscalYear: 2025,
     fiscalQuarter,
+    periodEnd: quarterEnds[fiscalQuarter - 1],
     revenue: 100,
     grossProfit: 60,
     operatingIncome: 30,
@@ -128,6 +177,110 @@ test('SEC-derived fundamentals use TTM values and retain unavailable ROE without
   assert.equal(result.roe, null)
 })
 
+test('Debt/Equity remains unavailable without canonical debt and confirmed zero debt stays zero', () => {
+  const missing = calculateFinancialMetrics([{
+    periodType: 'annual',
+    fiscalYear: 2025,
+    periodEnd: '2025-12-31',
+    shareholdersEquity: 100,
+  }])[0]
+  assert.equal(missing.debtEquity, null)
+  assert.equal(missing.debtEquityReason, 'Canonical Total Debt unavailable')
+
+  const zeroDebt = calculateFinancialMetrics([{
+    periodType: 'annual',
+    fiscalYear: 2025,
+    periodEnd: '2025-12-31',
+    totalDebt: 0,
+    shareholdersEquity: 100,
+  }])[0]
+  assert.equal(zeroDebt.totalDebt, 0)
+  assert.equal(zeroDebt.debtEquity, 0)
+})
+
+test('provider Debt/Equity stays provider-reported when same-period canonical debt is missing', () => {
+  const periods = [{
+    periodType: 'quarterly',
+    fiscalYear: 2026,
+    fiscalQuarter: 1,
+    periodEnd: '2026-03-31',
+    cashAndEquivalents: 20,
+    shareholdersEquity: 100,
+    sources: { cashAndEquivalents: { form: '10-Q', concept: 'CashAndCashEquivalentsAtCarryingValue' } },
+  }]
+  const result = enrichFundamentals({
+    debtEquity: 0.4,
+    totalDebt: null,
+    cash: 80,
+    currentRatio: 2,
+    dataSources: { debtEquity: 'Finnhub' },
+  }, { periods })
+  assert.equal(result.totalDebt, null)
+  assert.equal(result.cash, 20)
+  assert.equal(result.currentRatio, null)
+  assert.equal(result.debtEquity, 0.4)
+  assert.equal(result.debtEquityStatus, 'PROVIDER_REPORTED')
+  assert.equal(result.calculatedFields.includes('debtEquity'), false)
+  assert.equal(result.financialHealthAsOf, '2026-03-31')
+})
+
+test('cash-equivalent and cash-plus-investment concepts remain distinct and same-period', () => {
+  const row = {
+    periodEnd: '2025-12-31',
+    cashAndEquivalents: 20,
+    shortTermInvestments: 10,
+    totalCash: 900,
+    totalDebt: 50,
+    shareholdersEquity: 100,
+  }
+  assert.equal(canonicalCash(row).value, 20)
+  assert.equal(canonicalLiquidity(row).value, 30)
+  assert.equal(calculateFinancialMetrics([row])[0].netDebt, 20)
+  assert.equal(canonicalLiquidity({ periodEnd: '2025-12-31', cashAndEquivalents: 20 }).value, null)
+})
+
+test('TTM diagnostics propagate missing-quarter and dependency reasons through FCF Yield', () => {
+  const periods = [1, 2, 3, 4].map((fiscalQuarter) => {
+    const periodEnd = ['2025-03-31', '2025-06-30', '2025-09-30', '2025-12-31'][fiscalQuarter - 1]
+    return {
+      periodType: 'quarterly',
+      fiscalYear: 2025,
+      fiscalQuarter,
+      periodEnd,
+      operatingCashFlow: 30,
+      capitalExpenditure: fiscalQuarter === 4 ? null : -5,
+      freeCashFlow: 25,
+      sources: {
+        operatingCashFlow: { form: '10-Q', periodEnd, currency: 'USD', unit: 'USD', concept: 'NetCashProvidedByUsedInOperatingActivities' },
+        ...(fiscalQuarter === 4 ? {} : {
+          capitalExpenditure: { form: '10-Q', periodEnd, currency: 'USD', unit: 'USD', concept: 'PaymentsToAcquirePropertyPlantAndEquipment' },
+        }),
+        freeCashFlow: { form: '10-Q', periodEnd, currency: 'USD', unit: 'USD' },
+      },
+      ...(fiscalQuarter === 4 ? { unavailableReasons: { capitalExpenditure: 'No compatible SEC XBRL concept was reported for this filing period.' } } : {}),
+    }
+  })
+  const ttm = calculateTtmMetrics(periods)
+  assert.equal(ttm.operatingCashFlowTtm, 120)
+  assert.equal(ttm.capitalExpenditureTtm, null)
+  assert.equal(ttm.freeCashFlowTtm, null)
+
+  const result = enrichFundamentals({
+    marketCap: 1_000,
+    operatingCashFlow: 999,
+    capitalExpenditure: 4,
+    freeCashFlow: 888,
+    fcfYield: 0.8,
+  }, { periods })
+  assert.equal(result.operatingCashFlow, 120)
+  assert.equal(result.capitalExpenditure, null)
+  assert.equal(result.freeCashFlow, null)
+  assert.equal(result.fcfYield, null)
+  assert.match(result.dataUnavailableReasons.capitalExpenditure, /Missing latest quarter 2025-12-31/)
+  assert.match(result.dataUnavailableReasons.freeCashFlow, /CapEx TTM is unavailable/)
+  assert.match(result.dataUnavailableReasons.fcfYield, /FCF TTM is unavailable/)
+})
+
 test('YoY zero and negative prior values are handled explicitly', () => {
   assert.equal(calculateYoy(10, 0), null)
   assert.equal(calculateYoy(8, -10), 1.8)
@@ -142,6 +295,8 @@ test('statement ratios calculate FCF, FCF yield, net debt, current ratio and ope
     capitalExpenditure: -50,
     totalDebt: 200,
     totalCash: 80,
+    cashAndEquivalents: 60,
+    shortTermInvestments: 20,
     currentAssets: 300,
     currentLiabilities: 150,
     revenue: 1000,

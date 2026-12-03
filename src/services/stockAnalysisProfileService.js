@@ -6,14 +6,21 @@ const NAME_LIMIT = 48
 export const STOCK_ANALYSIS_SECTIONS = Object.freeze([
   { id: 'quote', label: 'Company Header and Latest Quote' },
   { id: 'chart', label: 'Historical Chart' },
-  { id: 'snapshot', label: 'MarketPilot Snapshot and Signal' },
+  { id: 'snapshot', label: 'Long-term Investment Assessment' },
   { id: 'factors', label: 'Bullish Factors, Bearish Factors, Risks and Things to Watch' },
   { id: 'fundamentals', label: 'Key Fundamentals' },
   { id: 'financials', label: 'Annual and Quarterly Financial Statements' },
   { id: 'technicals', label: 'Technical Analysis' },
   { id: 'company', label: 'Company Profile' },
   { id: 'earnings', label: 'Earnings' },
+  { id: 'analyst', label: 'Analyst Expectations' },
   { id: 'news', label: 'News' },
+  { id: 'dataQuality', label: 'Data Quality' },
+  { id: 'valuation', label: 'Valuation' },
+  { id: 'growth', label: 'Growth' },
+  { id: 'profitability', label: 'Profitability' },
+  { id: 'financialHealth', label: 'Financial Health' },
+  { id: 'cashFlow', label: 'Cash Flow' },
 ])
 
 export const FUNDAMENTAL_METRICS = Object.freeze([
@@ -27,7 +34,7 @@ export const FUNDAMENTAL_METRICS = Object.freeze([
   { id: 'evEbitda', label: 'EV / EBITDA', group: 'Valuation' },
   { id: 'fcfYield', label: 'FCF yield', group: 'Valuation' },
   { id: 'earningsYield', label: 'Earnings yield', group: 'Valuation' },
-  { id: 'revenueGrowth', label: 'Revenue growth YoY', group: 'Growth' },
+  { id: 'revenueGrowth', label: 'Revenue growth — Latest FY YoY', group: 'Growth' },
   { id: 'revenueGrowth3Y', label: 'Revenue 3-year CAGR', group: 'Growth' },
   { id: 'revenueGrowth5Y', label: 'Revenue 5-year CAGR', group: 'Growth' },
   { id: 'epsGrowth', label: 'EPS growth YoY', group: 'Growth' },
@@ -115,6 +122,34 @@ function defaultConfig() {
     analysis: { signal: true, bullish: true, bearish: true, risks: true, thingsToWatch: true, why: true, coverage: true },
     defaultSection: 'chart',
     density: 'cozy',
+    defaultAnalysisView: 'long-term-investor',
+    annualHistoryLength: 10,
+    periods: {
+      growthPeriod: 'Latest FY',
+      latestFY: true,
+      ttm: true,
+      quarterly: false,
+      cagr3Y: true,
+      cagr5Y: true,
+    },
+    technical: {
+      sma20: false,
+      sma50: true,
+      sma200: true,
+      ema12: true,
+      ema26: true,
+      rsi: true,
+      macd: true,
+      volume: true,
+    },
+    transparency: {
+      showSources: true,
+      showPeriods: true,
+      showQuality: true,
+      showCalculations: true,
+      showUnavailable: true,
+      dataQualityDetails: true,
+    },
   }
 }
 
@@ -132,6 +167,11 @@ function configure(base, updates) {
   config.analysis = { ...config.analysis, ...updates.analysis }
   config.defaultSection = updates.defaultSection ?? config.defaultSection
   config.density = updates.density ?? config.density
+  config.defaultAnalysisView = updates.defaultAnalysisView ?? config.defaultAnalysisView
+  config.annualHistoryLength = updates.annualHistoryLength ?? config.annualHistoryLength
+  config.periods = { ...config.periods, ...updates.periods }
+  config.technical = { ...config.technical, ...updates.technical }
+  config.transparency = { ...config.transparency, ...updates.transparency }
   return config
 }
 
@@ -180,6 +220,23 @@ function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
+export function mergeStockAnalysisConfig(savedConfig) {
+  const defaults = defaultConfig()
+  if (!isRecord(savedConfig)) return structuredClone(defaults)
+  return {
+    ...defaults,
+    ...savedConfig,
+    chart: { ...defaults.chart, ...savedConfig.chart },
+    financials: { ...defaults.financials, ...savedConfig.financials },
+    explanations: { ...defaults.explanations, ...savedConfig.explanations },
+    news: { ...defaults.news, ...savedConfig.news },
+    analysis: { ...defaults.analysis, ...savedConfig.analysis },
+    periods: { ...defaults.periods, ...savedConfig.periods },
+    technical: { ...defaults.technical, ...savedConfig.technical },
+    transparency: { ...defaults.transparency, ...savedConfig.transparency },
+  }
+}
+
 function uniqueKnownIds(value, allowed) {
   return Array.isArray(value)
     && value.every((id) => typeof id === 'string' && allowed.includes(id))
@@ -196,6 +253,9 @@ export function validateProfileConfig(config) {
     || !isRecord(config.chart) || !isRecord(config.financials)
     || !isRecord(config.explanations) || !isRecord(config.news)
     || !isRecord(config.analysis)
+    || !isRecord(config.periods)
+    || !isRecord(config.technical)
+    || !isRecord(config.transparency)
     || !['1D', '1W', '1M', '3M', '6M', '1Y', '5Y'].includes(config.chart.range)
     || !['line', 'candles'].includes(config.chart.mode)
     || !['always', 'on-click', 'hidden'].includes(config.explanations.fundamentals)
@@ -203,6 +263,7 @@ export function validateProfileConfig(config) {
     || ![5, 10, 20].includes(config.news.maxStories)
     || !['newest', 'relevance'].includes(config.news.sort)
     || !['cozy', 'compact'].includes(config.density)
+    || !['1D', '1W', '1M', '3M', '6M', '1Y', '5Y'].includes(config.chart.range)
     || !allSectionIds.includes(config.defaultSection)) return false
   const booleans = [
     ...['showTooltip', 'showVolume', 'showLatestQuote', 'showSource', 'showTimestamp', 'showRangeSelector', 'showModeSelector']
@@ -211,8 +272,13 @@ export function validateProfileConfig(config) {
       .map((key) => config.financials[key]),
     ...['showSource', 'showPublishedTime', 'showSummary', 'showExternalLink'].map((key) => config.news[key]),
     ...['signal', 'bullish', 'bearish', 'risks', 'thingsToWatch', 'why', 'coverage'].map((key) => config.analysis[key]),
+    ...['latestFY', 'ttm', 'quarterly', 'cagr3Y', 'cagr5Y'].map((key) => config.periods[key]),
+    ...['sma20', 'sma50', 'sma200', 'ema12', 'ema26', 'rsi', 'macd', 'volume'].map((key) => config.technical[key]),
+    ...['showSources', 'showPeriods', 'showQuality', 'showCalculations', 'showUnavailable', 'dataQualityDetails'].map((key) => config.transparency[key]),
   ]
   return booleans.every((value) => typeof value === 'boolean')
+    && ['Latest FY', 'TTM', 'Latest quarter', '3Y CAGR', '5Y CAGR'].includes(config.periods.growthPeriod)
+    && Number.isInteger(config.annualHistoryLength) && config.annualHistoryLength >= 3 && config.annualHistoryLength <= 20
 }
 
 function validProfile(profile) {
@@ -289,7 +355,11 @@ export function createStockAnalysisProfileService(storage = null, eventTarget = 
       if (!raw) return getState()
       const saved = JSON.parse(raw)
       if (!isRecord(saved) || !Array.isArray(saved.profiles)) throw new TypeError('Invalid profile storage.')
-      const validProfiles = saved.profiles.filter(validProfile)
+      const migratedProfiles = saved.profiles
+        .filter(isRecord)
+        .map((profile) => ({ ...profile, config: mergeStockAnalysisConfig(profile.config) }))
+        .filter(validProfile)
+      const validProfiles = migratedProfiles
       const builtInById = new Map(createBuiltIns().map((profile) => [profile.id, profile]))
       const merged = validProfiles.map((profile) => builtInById.has(profile.id)
         ? { ...builtInById.get(profile.id), ...profile, builtIn: true }

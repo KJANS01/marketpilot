@@ -16,17 +16,31 @@ const SEC_TAGS = Object.freeze({
   currentLiabilities: ['LiabilitiesCurrent'],
   totalAssets: ['Assets'],
   totalLiabilities: ['Liabilities'],
-  shortTermDebt: ['ShortTermBorrowings', 'ShortTermDebt'],
-  currentPortionLongTermDebt: ['LongTermDebtCurrent', 'LongTermDebtAndFinanceLeaseObligationsCurrent'],
-  longTermDebt: ['LongTermDebtNoncurrent', 'LongTermDebtAndFinanceLeaseObligationsNoncurrent'],
-  totalDebt: ['LongTermDebtAndFinanceLeaseObligations'],
+  shortTermDebt: ['ShortTermBorrowings', 'ShortTermDebt', 'ShortTermDebtCurrent', 'CommercialPaper', 'DebtCurrent'],
+  currentPortionLongTermDebt: ['LongTermDebtCurrent', 'CurrentPortionOfLongTermDebt', 'LongTermDebtAndFinanceLeaseObligationsCurrent'],
+  longTermDebt: [
+    'LongTermDebtNoncurrent',
+    'DebtNoncurrent',
+    'LongTermDebtAndFinanceLeaseObligationsNoncurrent',
+    'LongTermDebtAndCapitalLeaseObligations',
+  ],
+  totalDebt: [
+    'LongTermDebtAndFinanceLeaseObligations',
+    'DebtAndFinanceLeaseObligations',
+    'Debt',
+  ],
   shareholdersEquity: ['StockholdersEquity'],
   sharesOutstanding: ['EntityCommonStockSharesOutstanding'],
   operatingCashFlow: ['NetCashProvidedByUsedInOperatingActivities'],
   capitalExpenditure: [
     'PaymentsToAcquirePropertyPlantAndEquipment',
+    'PaymentsForPropertyPlantAndEquipment',
+    'PurchaseOfPropertyPlantAndEquipment',
+    'PurchasesOfPlantPropertyAndEquipment',
+    'PaymentsToPurchasePropertyPlantAndEquipment',
     'PaymentsToAcquireProductiveAssets',
     'PaymentsToAcquirePropertyPlantAndEquipmentAndIntangibleAssets',
+    'CapitalExpenditures',
   ],
   dividendsPaid: ['PaymentsOfDividendsCommonStock'],
   shareRepurchases: ['PaymentsForRepurchaseOfCommonStock', 'PaymentsForRepurchaseOfEquity'],
@@ -89,10 +103,15 @@ function newestFacts(facts) {
 
 function getConceptFacts(companyFacts, conceptKey) {
   const tags = SEC_TAGS[conceptKey]
-  const taxonomies = [companyFacts?.facts?.['us-gaap'] ?? {}, companyFacts?.facts?.dei ?? {}]
+  const taxonomies = [
+    ['us-gaap', companyFacts?.facts?.['us-gaap'] ?? {}],
+    ['dei', companyFacts?.facts?.dei ?? {}],
+  ]
   const normalized = []
   for (const [tagPriority, tag] of tags.entries()) {
-    for (const taxonomy of taxonomies) {
+    for (const [taxonomyName, taxonomy] of taxonomies) {
+      if (conceptKey === 'grossProfit' && taxonomyName !== 'us-gaap') continue
+      if (tagPriority > 0 && conceptKey === 'grossProfit') continue
       const concept = taxonomy[tag]
       if (!concept?.units || typeof concept.units !== 'object') continue
       const desiredCurrency = AMOUNT_KEYS.has(conceptKey) ? 'USD'
@@ -112,6 +131,7 @@ function getConceptFacts(companyFacts, conceptKey) {
         .map((fact) => ({
           ...fact,
           value: fact.val,
+          taxonomy: taxonomyName,
           currency: AMOUNT_KEYS.has(conceptKey) || EPS_KEYS.has(conceptKey) ? unit.split('/')[0].trim() : null,
           tag,
           tagPriority,
@@ -124,6 +144,8 @@ function getConceptFacts(companyFacts, conceptKey) {
 
 function provenance(fact, directOrCalculated = 'direct', derivedFrom = []) {
   return {
+    concept: fact?.tag ?? null,
+    taxonomy: fact?.taxonomy ?? null,
     form: fact?.form ?? null,
     filedAt: fact?.filed ?? null,
     periodEnd: fact?.end ?? null,
@@ -161,7 +183,7 @@ function latestForPeriod(facts, predicate) {
 }
 
 function annualFact(facts, fiscalYear, periodEnd = null, periodStart = null) {
-  return latestForPeriod(facts, (fact) => {
+  const eligible = facts.filter((fact) => {
     const days = durationDays(fact)
     const endYear = validDate(fact.end) ? Number(fact.end.slice(0, 4)) : null
     const fiscalPeriod = String(fact.fp ?? '').trim().toUpperCase()
@@ -176,6 +198,18 @@ function annualFact(facts, fiscalYear, periodEnd = null, periodStart = null) {
       && endYear !== null
       && Math.abs(fiscalYear - endYear) <= 1
   })
+  eligible.sort((left, right) => {
+    const leftDays = durationDays(left)
+    const rightDays = durationDays(right)
+    const leftDistance = leftDays === null ? Number.POSITIVE_INFINITY : Math.abs(leftDays - 365)
+    const rightDistance = rightDays === null ? Number.POSITIVE_INFINITY : Math.abs(rightDays - 365)
+    if (leftDistance !== rightDistance) return leftDistance - rightDistance
+    const leftEnd = left.end ?? ''
+    const rightEnd = right.end ?? ''
+    if (leftEnd !== rightEnd) return rightEnd.localeCompare(leftEnd)
+    return filedRank(right).localeCompare(filedRank(left))
+  })
+  return eligible[0] ?? null
 }
 
 function quarterFact(facts, fiscalYear, quarter, { ytd = false, periodEnd = null } = {}) {
@@ -203,7 +237,20 @@ function instantFact(facts, fiscalYear, quarter, periodEnd) {
 function makeRow({ fiscalYear, fiscalQuarter, periodType, periodEnd, factsByKey, calculated = false }) {
   const selectedFacts = { ...factsByKey }
   if (!selectedFacts.grossProfit) {
-    selectedFacts.grossProfit = calculatedGrossProfit(selectedFacts.revenue, selectedFacts.costOfRevenue)
+    const calculatedGross = calculatedGrossProfit(selectedFacts.revenue, selectedFacts.costOfRevenue)
+    if (calculatedGross) selectedFacts.grossProfit = calculatedGross
+  }
+  const gross = selectedFacts.grossProfit
+  const revenue = selectedFacts.revenue
+  const operating = selectedFacts.operatingIncome
+  if (gross) {
+    const contradictory = (revenue && gross.value > revenue.value)
+      || (operating && Number.isFinite(operating.value) && operating.value > 0
+        && gross.value <= operating.value)
+    if (contradictory) {
+      selectedFacts.grossProfit = null
+      selectedFacts.grossProfitRejectedReason = 'Gross profit concept was semantically contradictory to revenue or operating income.'
+    }
   }
   const row = {
     fiscalYear,
@@ -233,35 +280,50 @@ function makeRow({ fiscalYear, fiscalQuarter, periodType, periodEnd, factsByKey,
         row.sources[key].comparabilityStatus = 'ambiguous'
         row.sources[key].comparabilityReason = 'Historical EPS values are not confirmed as stock-split comparable.'
       }
+      if (key === 'capitalExpenditure') {
+        row.sources[key].reportedSign = fact.value < 0 ? 'negative' : fact.value > 0 ? 'positive' : 'zero'
+        row.sources[key].normalizedMagnitude = Math.abs(fact.value)
+      }
       if (!row.periodStart && fact.start) row.periodStart = fact.start
     }
   }
   const cash = selectedFacts.cashAndEquivalents?.value
   const investments = selectedFacts.shortTermInvestments?.value
-  row.values.totalCash = cash === undefined ? null : cash + (investments ?? 0)
+  row.values.totalCash = cash !== undefined && investments !== undefined ? cash + investments : null
   const debtComponents = [
     selectedFacts.shortTermDebt,
     selectedFacts.currentPortionLongTermDebt,
     selectedFacts.longTermDebt,
   ]
+  const uniqueDebtComponents = debtComponents.filter(Boolean)
+  const debtComponentsPresent = Boolean(
+    selectedFacts.currentPortionLongTermDebt
+    && selectedFacts.longTermDebt,
+  )
   row.values.totalDebt = selectedFacts.totalDebt?.value
-    ?? (debtComponents.every(Boolean) ? debtComponents.reduce((sum, fact) => sum + fact.value, 0) : null)
-  row.values.cash = row.values.totalCash
-  if (selectedFacts.cashAndEquivalents) {
-    const derivedCash = Boolean(selectedFacts.shortTermInvestments)
-    row.sources.cash = provenance(
-      selectedFacts.cashAndEquivalents,
-      derivedCash ? 'calculated' : 'direct',
-      derivedCash ? [provenance(selectedFacts.cashAndEquivalents), provenance(selectedFacts.shortTermInvestments)] : [],
-    )
-    row.sources.totalCash = row.sources.cash
+    ?? (debtComponentsPresent
+      ? uniqueDebtComponents.reduce((sum, fact) => sum + fact.value, 0)
+      : null)
+  if (selectedFacts.totalDebt?.tag && /Net/i.test(selectedFacts.totalDebt.tag)) {
+    row.sources.totalDebt = provenance(selectedFacts.totalDebt, 'direct')
+    row.sources.totalDebt.debtClassification = 'net'
+  } else if (Number.isFinite(row.values.totalDebt)) {
+    row.sources.totalDebt = row.sources.totalDebt ?? provenance(selectedFacts.totalDebt, 'direct')
+    row.sources.totalDebt.debtClassification = selectedFacts.totalDebt ? 'declared' : 'gross'
   }
-  if (!selectedFacts.totalDebt && debtComponents.every(Boolean)) {
-    row.sources.totalDebt = provenance(selectedFacts.shortTermDebt, 'calculated', [
-      provenance(selectedFacts.shortTermDebt),
-      provenance(selectedFacts.currentPortionLongTermDebt),
-      provenance(selectedFacts.longTermDebt),
+  row.values.cash = selectedFacts.cashAndEquivalents?.value ?? null
+  if (selectedFacts.cashAndEquivalents) {
+    row.sources.cash = provenance(selectedFacts.cashAndEquivalents, 'direct')
+  }
+  if (row.values.totalCash !== null) {
+    row.sources.totalCash = provenance(selectedFacts.cashAndEquivalents, 'calculated', [
+      provenance(selectedFacts.cashAndEquivalents),
+      provenance(selectedFacts.shortTermInvestments),
     ])
+  }
+  if (!selectedFacts.totalDebt && debtComponentsPresent) {
+    row.sources.totalDebt = provenance(uniqueDebtComponents[0], 'calculated',
+      uniqueDebtComponents.map((fact) => provenance(fact)))
   }
   if (provenanceFacts.length) {
     const latest = [...provenanceFacts].sort((a, b) => filedRank(b).localeCompare(filedRank(a)))[0]
@@ -272,6 +334,11 @@ function makeRow({ fiscalYear, fiscalQuarter, periodType, periodEnd, factsByKey,
   row.unavailableReasons = Object.fromEntries(STATEMENT_KEYS
     .filter((key) => !Number.isFinite(row.values[key]))
     .map((key) => [key, 'No compatible SEC XBRL concept was reported for this filing period.']))
+  if (selectedFacts.grossProfitRejectedReason) {
+    row.unavailableReasons.grossProfit = selectedFacts.grossProfitRejectedReason
+  } else if (!Number.isFinite(row.values.grossProfit)) {
+    row.unavailableReasons.grossProfit = 'No validated consolidated gross-profit concept available.'
+  }
   row.directOrCalculated = calculated ? 'calculated' : 'direct'
   return row
 }
@@ -302,33 +369,81 @@ function followingDay(value) {
 }
 
 function calcAnnual(concepts) {
-  const years = [...new Set(concepts.revenue.filter((fact) => /^10-K\/?A?$/i.test(fact.form ?? '') && durationDays(fact) >= 330)
-    .filter((fact) => {
-      const fiscalPeriod = String(fact.fp ?? '').trim().toUpperCase()
-      return (fiscalPeriod === '' || fiscalPeriod === 'FY')
-        && validDate(fact.end)
+  const annualCandidates = concepts.revenue.filter((fact) =>
+    /^10-K\/?A?$/i.test(fact.form ?? '')
+    && Number.isInteger(Number(fact.fy))
+    && durationDays(fact) >= 330
+    && durationDays(fact) <= 380
+    && ['FY', ''].includes(String(fact.fp ?? '').trim().toUpperCase()),
+  )
+  const accessionMaxEnd = new Map()
+  for (const fact of annualCandidates) {
+    if (!fact.accn) continue
+    const current = accessionMaxEnd.get(fact.accn)
+    if (!current || String(fact.end) > String(current)) accessionMaxEnd.set(fact.accn, fact.end)
+  }
+  const periodGroups = new Map()
+  for (const fact of annualCandidates) {
+    const key = `${fact.start ?? ''}|${fact.end ?? ''}`
+    if (!periodGroups.has(key)) periodGroups.set(key, [])
+    periodGroups.get(key).push(fact)
+  }
+  const buckets = []
+  for (const candidates of periodGroups.values()) {
+    const fiscalMappings = candidates
+      .filter((fact) => fact.accn && accessionMaxEnd.get(fact.accn) === fact.end)
+      .map((fact) => ({ fiscalYear: Number(fact.fy), filed: fact.filed, accession: fact.accn }))
+    const mapping = [...fiscalMappings].sort((left, right) =>
+      String(right.filed ?? '').localeCompare(String(left.filed ?? ''))
+      || String(right.accession ?? '').localeCompare(String(left.accession ?? '')))[0] ?? null
+    if (!mapping) continue
+    const period = [...candidates].sort((left, right) =>
+      filedRank(right).localeCompare(filedRank(left)))[0]
+    buckets.push({
+      fiscalYear: mapping.fiscalYear,
+      periodStart: period.start ?? null,
+      periodEnd: period.end,
+      candidates,
     })
-    .map((fact) => Number(fact.fy)).filter(Number.isInteger))].sort((a, b) => b - a)
-  return years.map((year) => {
-    const revenue = annualFact(concepts.revenue, year)
-    const factsByKey = {}
-    for (const key of STATEMENT_KEYS) {
-      const selected = annualFact(concepts[key], year, revenue?.end, revenue?.start)
-      if (selected) factsByKey[key] = selected
-    }
-    const periodEnd = factsByKey.revenue?.end
-    for (const key of ['cashAndEquivalents', 'shortTermInvestments', 'currentAssets', 'currentLiabilities', 'totalAssets', 'totalLiabilities', 'shortTermDebt', 'currentPortionLongTermDebt', 'longTermDebt', 'totalDebt', 'shareholdersEquity', 'sharesOutstanding']) {
-      const selected = instantFact(concepts[key], year, 4, periodEnd)
-      if (selected) factsByKey[key] = selected
-    }
-    return makeRow({
-      fiscalYear: year,
-      fiscalQuarter: null,
-      periodType: 'annual',
-      periodEnd,
-      factsByKey,
+  }
+  return buckets
+    .sort((left, right) => right.fiscalYear - left.fiscalYear)
+    .map((bucket) => {
+      const factsByKey = {}
+      for (const key of STATEMENT_KEYS) {
+        const exact = concepts[key].filter((fact) =>
+          /^10-K\/?A?$/i.test(fact.form ?? '')
+          && fact.start === bucket.periodStart
+          && fact.end === bucket.periodEnd
+          && durationDays(fact) >= 330
+          && durationDays(fact) <= 380,
+        )
+        const selected = [...exact].sort((left, right) =>
+          filedRank(right).localeCompare(filedRank(left)))[0] ?? null
+        if (selected) factsByKey[key] = selected
+      }
+      for (const key of ['cashAndEquivalents', 'shortTermInvestments', 'currentAssets', 'currentLiabilities', 'totalAssets', 'totalLiabilities', 'shortTermDebt', 'currentPortionLongTermDebt', 'longTermDebt', 'totalDebt', 'shareholdersEquity', 'sharesOutstanding']) {
+        const selected = (concepts[key] ?? []).filter((fact) =>
+          /^10-K\/?A?$/i.test(fact.form ?? '')
+          && fact.end === bucket.periodEnd
+          && !validDate(fact.start),
+        ).sort((left, right) => filedRank(right).localeCompare(filedRank(left)))[0] ?? null
+        if (selected) factsByKey[key] = selected
+      }
+      const row = makeRow({
+        fiscalYear: bucket.fiscalYear,
+        fiscalQuarter: null,
+        periodType: 'annual',
+        periodEnd: bucket.periodEnd,
+        factsByKey,
+      })
+      row.periodStart = bucket.periodStart
+      row.sourceIdentity = {
+        economicPeriod: `${bucket.periodStart ?? ''}|${bucket.periodEnd}`,
+        supportingAccessionNumbers: [...new Set(bucket.candidates.map((fact) => fact.accn).filter(Boolean))],
+      }
+      return row
     })
-  }).filter((row) => row.periodEnd)
 }
 
 function calcQuarterly(concepts, annualRows) {

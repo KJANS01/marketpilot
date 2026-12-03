@@ -10,6 +10,9 @@ import { watchlistService } from './services/watchlistService.js'
 import { stockAnalysisProfileService } from './services/stockAnalysisProfileService.js'
 import { useAuth } from './auth/AuthContext.jsx'
 import { authService } from './services/authService.js'
+import { t } from './i18n.js'
+import Overview from './pages/Overview.jsx'
+import { setOverviewResearchOwner } from './pages/overviewResearchStore.js'
 
 const STOCK_UNIVERSE_ENABLED = import.meta.env.VITE_STOCK_UNIVERSE_ENABLED === 'true'
 
@@ -35,33 +38,6 @@ function readRoute() {
     settingsSection: params.get('section') || 'Stock Analysis Profiles',
   }
 }
-
-const indices = [
-  { name: 'S&P 500', value: '5,842.47', change: '+0.82%', trend: 'up', points: '0,25 9,22 18,24 27,16 36,19 45,10 54,13 63,6 72,9 82,2' },
-  { name: 'NASDAQ', value: '18,256.32', change: '+1.24%', trend: 'up', points: '0,24 9,21 18,23 27,14 36,17 45,12 54,14 63,4 72,8 82,1' },
-  { name: 'DOW JONES', value: '42,322.09', change: '+0.36%', trend: 'up', points: '0,22 9,23 18,17 27,20 36,13 45,15 54,9 63,13 72,5 82,4' },
-  { name: 'RUSSELL 2000', value: '2,091.48', change: '−0.18%', trend: 'down', points: '0,4 9,8 18,5 27,14 36,12 45,18 54,15 63,23 72,20 82,27' },
-]
-
-const movers = [
-  { symbol: 'APP', name: 'AppLovin Corp.', change: '+8.24%', price: '$312.40', trend: 'up' },
-  { symbol: 'SMCI', name: 'Super Micro Computer', change: '+6.81%', price: '$48.62', trend: 'up' },
-  { symbol: 'ENPH', name: 'Enphase Energy', change: '−5.37%', price: '$58.91', trend: 'down' },
-]
-
-const topLosers = [
-  { symbol: 'ENPH', name: 'Enphase Energy', change: '−5.37%', price: '$58.91', trend: 'down' },
-  { symbol: 'TSLA', name: 'Tesla, Inc.', change: '−2.08%', price: '$338.74', trend: 'down' },
-  { symbol: 'INTC', name: 'Intel Corporation', change: '−1.64%', price: '$22.14', trend: 'down' },
-]
-
-const news = [
-  { source: 'BLOOMBERG', time: '12 min ago', title: 'Markets rally as tech earnings beat expectations for a third straight quarter', category: 'Markets' },
-  { source: 'REUTERS', time: '38 min ago', title: 'Fed officials signal patience as inflation data shows signs of cooling', category: 'Economy' },
-  { source: 'CNBC', time: '1 hr ago', title: 'Nvidia expands AI chip supply agreement with major cloud providers', category: 'Technology' },
-]
-
-const chartPoints = '0,132 24,119 48,124 72,101 96,109 120,86 144,94 168,75 192,88 216,63 240,72 264,49 288,58 312,45 336,54 360,29 384,38 408,19 432,31 456,12 480,18 504,4'
 
 function Icon({ name, size = 18 }) {
   const paths = {
@@ -92,12 +68,10 @@ function Icon({ name, size = 18 }) {
 }
 
 function App() {
-  const { authUser, profile, isAdmin } = useAuth()
+  const { authUser, profile, preferences, isAdmin } = useAuth()
   const [route, setRoute] = useState(readRoute)
   const activePage = route.page
   const selectedSymbol = route.symbol
-  const [range, setRange] = useState('1M')
-  const [moverFilter, setMoverFilter] = useState('gainers')
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [watchlist, setWatchlist] = useState(() => watchlistService.getWatchlist())
@@ -106,17 +80,10 @@ function App() {
   const [notificationsOpen, setNotificationsOpen] = useState(false)
   const [profileMenuOpen, setProfileMenuOpen] = useState(false)
   const [searchFocusRequest, setSearchFocusRequest] = useState(0)
-  const [migrationDismissed, setMigrationDismissed] = useState(false)
-  const visibleMovers = moverFilter === 'gainers' ? movers : topLosers
   const firstName = profile?.first_name || profile?.firstName || authUser?.user_metadata?.first_name || 'Investor'
   const lastName = profile?.last_name || profile?.lastName || authUser?.user_metadata?.last_name || ''
   const displayName = profile?.display_name || profile?.displayName || authUser?.user_metadata?.display_name || [firstName, lastName].filter(Boolean).join(' ')
   const initials = `${firstName?.[0] || ''}${lastName?.[0] || ''}`.toUpperCase() || 'MP'
-  const migrationCounts = {
-    watchlist: watchlist.length,
-    profiles: profiles.filter((item) => !item.builtIn).length,
-  }
-
   useEffect(() => watchlistService.subscribe(setWatchlist), [])
   useEffect(() => stockAnalysisProfileService.subscribe((state) => {
     setProfiles(state.profiles)
@@ -124,6 +91,10 @@ function App() {
       ?? state.profiles.find((profile) => profile.id === state.defaultProfileId)
       ?? state.profiles.find((profile) => profile.id === 'standard'))
   }), [])
+
+  useEffect(() => {
+    setOverviewResearchOwner(authUser?.id ?? null)
+  }, [authUser?.id])
 
   useEffect(() => {
     const handlePopState = () => setRoute(readRoute())
@@ -172,6 +143,15 @@ function App() {
     setMobileNavOpen(false)
   }
 
+  function openOverviewSettings() {
+    if (!confirmSettingsNavigation()) return
+    const url = new URL(window.location.href)
+    url.searchParams.set('page', 'Settings')
+    url.searchParams.set('section', 'Overview')
+    window.history.pushState({}, '', url)
+    setRoute({ page: 'Settings', symbol: selectedSymbol, settingsSection: 'Overview' })
+  }
+
   function toggleWatchlist(stock) {
     watchlistService.toggleWatchlist(stock)
     setWatchlist(watchlistService.getWatchlist())
@@ -191,7 +171,7 @@ function App() {
           {navigation.map((item) => (
             <button key={item.label} className={`nav-item${activePage === item.label ? ' active' : ''}`} onClick={() => navigate(item.label)}>
               <Icon name={item.icon} />
-              <span>{item.label}</span>
+              <span>{t(item.label)}</span>
               {item.label === 'Watchlist' && watchlist.length > 0 && <span className="nav-count">{watchlist.length}</span>}
               {item.label === 'Paper Trading' && <span className="nav-badge">BETA</span>}
               {item.label === 'Stock Universe' && !STOCK_UNIVERSE_ENABLED && <span className="nav-badge" aria-label="Coming soon">SOON</span>}
@@ -247,105 +227,18 @@ function App() {
           onToggleWatchlist={toggleWatchlist}
         />}
         {activePage === 'Overview' ? (
-          <div className="dashboard">
-            <section className="page-heading">
-              <div><p className="eyebrow">MARKETPILOT <span className="market-open"><i /> MARKET OPEN</span></p><h1>Good morning, {firstName} <span>✦</span></h1><p className="heading-subtitle">Here&apos;s what&apos;s happening with your investments today.</p></div>
-              <button className="primary-button" onClick={() => navigate('Paper Trading')}><Icon name="plus" size={17} /> New trade</button>
-            </section>
-            {!migrationDismissed && (migrationCounts.watchlist > 0 || migrationCounts.profiles > 0) && (
-              <section className="card local-data-migration" role="status">
-                <div><h2>Existing MarketPilot data found</h2><p>{migrationCounts.watchlist} Watchlist stocks · {migrationCounts.profiles} Stock Analysis profiles</p></div>
-                <div><button type="button" className="primary-button" disabled title="Database migration requires a completed repository adapter">Import into My Account</button><button type="button" className="text-button" onClick={() => setMigrationDismissed(true)}>Not Now</button></div>
-              </section>
-            )}
-
-            <section className="indices-grid" aria-label="Major market indices">
-              {indices.map((index) => (
-                <article className="index-card" key={index.name}>
-                  <div className="index-top"><span>{index.name}</span><span className="live-dot" /></div>
-                  <div className="index-value">{index.value}</div>
-                  <div className="index-bottom"><span className={`change ${index.trend}`}>{index.change}</span><span className="today-label">today</span>
-                    <svg className={`mini-chart ${index.trend}`} viewBox="0 0 84 30" preserveAspectRatio="none" aria-hidden="true"><polyline points={index.points} /></svg>
-                  </div>
-                </article>
-              ))}
-            </section>
-
-            <section className="overview-grid">
-              <article className="card portfolio-card">
-                <div className="card-heading"><div><p className="card-kicker">TOTAL PORTFOLIO VALUE</p><div className="portfolio-value">$124,592<span>.80</span></div></div><button className="subtle-icon-button" aria-label="Portfolio options"><Icon name="dots" size={19} /></button></div>
-                <div className="portfolio-change"><span className="change up">↗ $2,845.32 (2.34%)</span><span>Past month</span></div>
-                <div className="chart-wrap">
-                  <div className="chart-y-labels"><span>$126k</span><span>$122k</span><span>$118k</span><span>$114k</span></div>
-                  <svg className="portfolio-chart" viewBox="0 0 504 152" preserveAspectRatio="none" role="img" aria-label="Portfolio value chart trending upward over the past month">
-                    <defs><linearGradient id="chartFill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="#2477e8" stopOpacity=".17" /><stop offset="100%" stopColor="#2477e8" stopOpacity="0" /></linearGradient></defs>
-                    <path className="chart-area" d={`M${chartPoints.replaceAll(' ', ' L')} L504,152 L0,152 Z`} />
-                    <polyline className="chart-line" points={chartPoints} />
-                  </svg>
-                </div>
-                <div className="chart-x-labels"><span>Apr 21</span><span>Apr 28</span><span>May 5</span><span>May 12</span><span>May 19</span></div>
-                <div className="range-selector" aria-label="Chart time range">
-                  {['1D', '1W', '1M', '3M', '1Y', 'ALL'].map((item) => <button key={item} className={range === item ? 'selected' : ''} onClick={() => setRange(item)}>{item}</button>)}
-                </div>
-              </article>
-
-              <article className="card allocation-card">
-                <div className="section-title-row"><div><h2>Portfolio allocation</h2><p className="muted">Your investments by asset</p></div><button className="subtle-icon-button" aria-label="Allocation options"><Icon name="dots" size={19} /></button></div>
-                <div className="allocation-visual">
-                  <svg viewBox="0 0 120 120" role="img" aria-label="Asset allocation: stocks 68%, ETFs 22%, cash 10%">
-                    <circle className="donut-track" cx="60" cy="60" r="46" />
-                    <circle className="donut-segment stocks-segment" cx="60" cy="60" r="46" />
-                    <circle className="donut-segment etf-segment" cx="60" cy="60" r="46" />
-                    <circle className="donut-segment cash-segment" cx="60" cy="60" r="46" />
-                  </svg>
-                  <div className="donut-label"><strong>12</strong><span>holdings</span></div>
-                </div>
-                <div className="allocation-legend">
-                  <div><span className="legend-name"><i className="legend-dot stocks" />Stocks</span><strong>68% <small>$84,723</small></strong></div>
-                  <div><span className="legend-name"><i className="legend-dot etfs" />ETFs</span><strong>22% <small>$27,410</small></strong></div>
-                  <div><span className="legend-name"><i className="legend-dot cash" />Cash</span><strong>10% <small>$12,459</small></strong></div>
-                </div>
-              </article>
-            </section>
-
-            <section className="lower-grid">
-              <article className="card watchlist-card">
-                <div className="section-title-row"><div><h2>Watchlist</h2><p className="muted">Keep an eye on your favorites</p></div><button className="text-button" onClick={() => navigate('Watchlist')}>View all <span>→</span></button></div>
-                <div className="watchlist-table">
-                  <div className="table-header"><span>ASSET</span><span>PRICE</span><span>24H CHANGE</span><span /></div>
-                  {watchlist.length > 0 ? watchlist.slice(0, 4).map((stock) => (
-                    <div className="stock-row" key={stock.symbol}>
-                      <button type="button" className="stock-name overview-watchlist-link" onClick={() => openStock(stock.symbol)}><span className="stock-logo">{stock.symbol.slice(0, 1)}</span><span><strong>{stock.symbol}</strong><small>{stock.companyName}</small></span></button>
-                      <strong className="stock-price">N/A</strong>
-                      <span className="change">N/A</span>
-                      <button type="button" className="text-button" onClick={() => openStock(stock.symbol)}>Analyze</button>
-                    </div>
-                  )) : <p className="empty-search">No saved stocks yet. Use a star in Stock Analysis or Stock Universe to add one.</p>}
-                </div>
-              </article>
-
-              <article className="card movers-card">
-                <div className="section-title-row"><div><h2>Market movers</h2><p className="muted">Biggest moves today</p></div><button className="subtle-icon-button" aria-label="Market movers options"><Icon name="dots" size={19} /></button></div>
-                <div className="movers-tabs"><button className={moverFilter === 'gainers' ? 'selected' : ''} onClick={() => setMoverFilter('gainers')}>Top gainers</button><button className={moverFilter === 'losers' ? 'selected' : ''} onClick={() => setMoverFilter('losers')}>Top losers</button></div>
-                <div className="mover-list">
-                  {visibleMovers.map((mover) => <div className="mover-row" key={mover.symbol}><span className={`mover-icon ${mover.trend}`}><Icon name="arrow" size={15} /></span><span className="mover-name"><strong>{mover.symbol}</strong><small>{mover.name}</small></span><span className="mover-price"><strong className={`change ${mover.trend}`}>{mover.change}</strong><small>{mover.price}</small></span></div>)}
-                </div>
-              </article>
-            </section>
-
-            <section className="bottom-grid">
-              <article className="card regime-card">
-                <div className="section-title-row"><div><h2>Market regime</h2><p className="muted">AI-powered market snapshot</p></div><span className="regime-status">UPDATED</span></div>
-                <div className="regime-summary"><span className="regime-icon">✦</span><div><strong>Risk-on, cautiously</strong><p>Momentum is positive, led by large-cap tech. Keep an eye on upcoming inflation data.</p></div></div>
-                <div className="regime-metrics"><div><span>Sentiment</span><strong className="sentiment-value">Bullish <i>72</i></strong></div><div><span>Volatility (VIX)</span><strong>18.42 <small className="change down">+2.1%</small></strong></div><div><span>Trend strength</span><strong>Moderate</strong></div></div>
-              </article>
-              <article className="card news-card">
-                <div className="section-title-row"><div><h2>Latest news</h2><p className="muted">The stories moving markets</p></div><button className="text-button" onClick={() => navigate('News')}>View all <span>→</span></button></div>
-                <div className="news-list">{news.map((item) => <article className="news-item" key={item.source}><div className="news-meta"><strong>{item.source}</strong><span>·</span><span>{item.time}</span><span className="news-category">{item.category}</span></div><h3>{item.title}</h3></article>)}</div>
-              </article>
-            </section>
-            <footer className="dashboard-footer"><span>Market data is delayed by 15 minutes. For informational purposes only.</span><span>Made for smarter investing <span className="footer-heart">♥</span></span></footer>
-          </div>
+          <Overview
+            profile={profile}
+            authUser={authUser}
+            preferences={preferences}
+            watchlist={watchlist}
+            onOpenStock={openStock}
+            onOpenPaperTrading={openPaperTrading}
+            onOpenWatchlist={() => navigate('Watchlist')}
+            onOpenNews={() => navigate('News')}
+            onOpenSettings={openOverviewSettings}
+            onSearchStocks={() => setSearchFocusRequest((count) => count + 1)}
+          />
         ) : activePage === 'Stock Analysis' ? (
           <StockAnalysis
             key={selectedSymbol}

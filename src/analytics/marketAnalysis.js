@@ -40,6 +40,104 @@ export function buildTechnicalReadings(quote, indicators) {
   ]
 }
 
+export function buildLongTermAssessment({ quote, fundamentals, indicators } = {}) {
+  const dimension = (label, category, state, detail) => ({ label, category, state, detail })
+  const pe = fundamentals?.trailingPe
+  const forwardPe = fundamentals?.forwardPe
+  const peg = fundamentals?.peg
+  let valuation = 'Insufficient Data'
+  let valuationDetail = 'No validated valuation measure is available.'
+  if (isNumber(pe) || isNumber(forwardPe) || isNumber(peg)) {
+    const evidence = [isNumber(pe) ? pe : null, isNumber(forwardPe) ? forwardPe : null].filter((value) => value !== null)
+    const maxPe = evidence.length ? Math.max(...evidence) : null
+    valuation = maxPe === null ? 'Insufficient Data'
+      : maxPe >= 60 ? 'Very Elevated'
+        : maxPe >= 35 ? 'Elevated'
+          : maxPe >= 15 ? 'Moderate'
+            : 'Low'
+    valuationDetail = 'Neutral relative-value categories from available P/E measures; sector and peer context is not fabricated.'
+  }
+
+  const growthValues = ['revenueGrowth', 'revenueGrowth3Y', 'revenueGrowth5Y', 'operatingIncomeGrowth', 'netIncomeGrowth', 'freeCashFlowGrowth']
+    .map((key) => fundamentals?.[key]).filter(isNumber)
+  const revenueGrowth = fundamentals?.revenueGrowth
+  const operatingIncomeGrowth = fundamentals?.operatingIncomeGrowth
+  const netIncomeGrowth = fundamentals?.netIncomeGrowth
+  const positiveRevenue = isNumber(revenueGrowth) && revenueGrowth > 0
+  const operatingTrend = isNumber(operatingIncomeGrowth)
+    ? operatingIncomeGrowth > 0 ? 'Improving' : operatingIncomeGrowth < 0 ? 'Deteriorating' : 'Stable'
+    : 'Insufficient'
+  const netTrend = isNumber(netIncomeGrowth)
+    ? netIncomeGrowth > 0 ? 'Improving' : netIncomeGrowth < 0 ? 'Deteriorating' : 'Stable'
+    : 'Insufficient'
+  let growth = growthValues.length ? 'Moderate' : 'Insufficient Data'
+  if (positiveRevenue && (operatingTrend === 'Deteriorating' || netTrend === 'Deteriorating')) {
+    growth = 'Mixed'
+  } else if (positiveRevenue && operatingTrend === 'Improving' && netTrend !== 'Deteriorating') {
+    growth = 'Strong'
+  } else if (positiveRevenue && isNumber(revenueGrowth) && revenueGrowth >= 0.15
+    && operatingTrend === 'Insufficient' && netTrend === 'Insufficient') {
+    growth = 'Mixed'
+  } else if (growthValues.every((value) => value < 0)) {
+    growth = 'Weak'
+  }
+  let growthDetail = 'Uses validated revenue, operating-income, net-income and cash-flow growth measures.'
+  if (positiveRevenue && operatingTrend === 'Deteriorating' && netTrend === 'Deteriorating') {
+    growthDetail = 'Revenue is growing, but operating and net losses or earnings trends deteriorated.'
+  } else if (positiveRevenue && (operatingTrend === 'Improving' || netTrend === 'Improving')) {
+    growthDetail = 'Revenue growth is positive and at least one earnings trend is improving.'
+  }
+
+  const marginValues = ['grossMargin', 'operatingMargin', 'netMargin'].map((key) => fundamentals?.[key]).filter(isNumber)
+  let profitability = marginValues.length || isNumber(fundamentals?.roe) || isNumber(fundamentals?.roic)
+    ? 'Moderate' : 'Insufficient Data'
+  if (marginValues.length) {
+    const netMargin = fundamentals?.netMargin
+    profitability = isNumber(netMargin) && netMargin >= 0.15 ? 'Strong'
+      : isNumber(netMargin) && netMargin < 0 ? 'Weak' : 'Moderate'
+  }
+
+  let financialHealth = 'Insufficient Data'
+  if (isNumber(fundamentals?.netDebt) || isNumber(fundamentals?.debtEquity) || isNumber(fundamentals?.currentRatio) || isNumber(fundamentals?.quickRatio) || fundamentals?.totalDebt === 0) {
+    financialHealth = 'Healthy'
+    if (isNumber(fundamentals?.debtEquity) && fundamentals.debtEquity > 2) financialHealth = 'Weak'
+    else if (isNumber(fundamentals?.currentRatio) && fundamentals.currentRatio < 1) financialHealth = 'Watch'
+  }
+
+  const conversion = fundamentals?.cashConversion
+  const fcf = fundamentals?.freeCashFlow
+  let cashFlow = isNumber(conversion) || isNumber(fcf) || isNumber(fundamentals?.fcfMargin)
+    ? 'Moderate' : 'Insufficient Data'
+  if (isNumber(conversion) && conversion > 1) cashFlow = 'Strong'
+  if (isNumber(fcf) && fcf < 0) cashFlow = 'Weak'
+
+  const trend = isNumber(quote?.price) && isNumber(indicators?.sma50) && isNumber(indicators?.sma200)
+    ? quote.price >= indicators.sma50 && quote.price >= indicators.sma200 ? 'Strong'
+      : quote.price < indicators.sma50 && quote.price < indicators.sma200 ? 'Weak' : 'Moderate'
+    : 'Insufficient Data'
+
+  const dimensions = [
+    dimension('Valuation', 'valuation', valuation, valuationDetail),
+    dimension('Growth', 'growth', growth, growthDetail),
+    dimension('Profitability / Quality', 'profitability', profitability, 'Uses validated margins, ROE, ROIC and cash conversion; missing ROE/ROIC reduces coverage rather than score.'),
+    dimension('Financial Health', 'financialHealth', financialHealth, 'Uses canonical debt, net debt, debt/equity and liquidity ratios; missing debt is not zero.'),
+    dimension('Cash Flow', 'cashFlow', cashFlow, 'Uses OCF, FCF, FCF margin/yield and neutral cash-conversion measures.'),
+    dimension('Technical Trend', 'technical', trend, 'Uses SMA/RSI/MACD context only for near-term trend separation and cannot dominate long-term conclusions.'),
+  ]
+  const narrativeParts = []
+  if (growth === 'Strong') narrativeParts.push('Strong business growth')
+  if (profitability === 'Strong') narrativeParts.push('strong profitability')
+  if (valuation === 'Elevated' || valuation === 'Very Elevated') narrativeParts.push(`${valuation.toLowerCase()} valuation`)
+  if (trend === 'Weak') narrativeParts.push('weak near-term technical momentum')
+  if (financialHealth === 'Weak') narrativeParts.push('balance-sheet watch items')
+  return {
+    dimensions,
+    narrative: narrativeParts.length
+      ? `${narrativeParts.join(', ').replace(/, ([^,]*)$/, ' and $1')}.`
+      : 'Available evidence is insufficient for a directional long-term narrative.',
+  }
+}
+
 export function analyzeMarket({ quote, fundamentals, indicators } = {}) {
   const bullishFactors = []
   const bearishFactors = []

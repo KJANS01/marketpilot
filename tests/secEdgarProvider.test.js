@@ -121,6 +121,29 @@ test('SEC ticker directory maps tickers to correctly padded CIK values', () => {
   ])
 })
 
+test('annual comparative facts deduplicate into one economic period per fiscal year', () => {
+  const make = (start, end, val, fy, filed, accn) =>
+    observation(start, end, val, '10-K', fy, 'FY', filed, accn)
+  const facts = {
+    facts: {
+      'us-gaap': {
+        RevenueFromContractWithCustomerExcludingAssessedTax: { units: { USD: [
+          make('2024-07-01', '2025-06-30', 281724000000, 2025, '2025-08-01', 'fy2025'),
+          make('2023-07-01', '2024-06-30', 211915000000, 2024, '2024-08-01', 'fy2024'),
+          make('2023-07-01', '2024-06-30', 211915000000, 2025, '2025-08-01', 'fy2025'),
+          make('2022-07-01', '2023-06-30', 211915000000, 2023, '2023-08-01', 'fy2023'),
+          make('2022-07-01', '2023-06-30', 211915000000, 2024, '2024-08-01', 'fy2024'),
+        ] } },
+      },
+    },
+  }
+  const annual = normalizeSecCompanyFacts(facts).annual
+  assert.equal(annual.filter((row) => row.periodEnd === '2024-06-30').length, 1)
+  assert.equal(annual.filter((row) => row.periodEnd === '2023-06-30').length, 1)
+  assert.equal(annual.find((row) => row.periodEnd === '2024-06-30').fiscalYear, 2024)
+  assert.equal(annual.find((row) => row.periodEnd === '2023-06-30').fiscalYear, 2023)
+})
+
 test('company facts keep annual and quarterly periods separate and derive YTD quarters and Q4', () => {
   const result = normalizeSecCompanyFacts(companyFacts())
   const annual2024 = result.annual.find((row) => row.fiscalYear === 2024)
@@ -153,6 +176,52 @@ test('company facts keep annual and quarterly periods separate and derive YTD qu
   assert.equal(annual2024.sources.dilutedEPS.comparabilityStatus, 'ambiguous')
   assert.equal(quarter4.periodType, 'quarterly')
   assert.equal(result.quarterly.every((row) => row.form === '10-Q' || row.form === '10-K' || row.form === '10-Q/A'), true)
+})
+
+test('generic CapEx and debt candidates preserve sign and component provenance', () => {
+  const instant = (val) => ({
+    end: '2025-12-31',
+    val,
+    form: '10-K',
+    fy: 2025,
+    fp: 'FY',
+    filed: '2026-02-20',
+    accn: 'debt-cash-2025',
+  })
+  const duration = (val) => observation('2025-01-01', '2025-12-31', val, '10-K', 2025, 'FY', '2026-02-20', 'facts-2025')
+  const company = {
+    facts: {
+      'us-gaap': {
+        RevenueFromContractWithCustomerExcludingAssessedTax: { units: { USD: [duration(100)] } },
+        NetCashProvidedByUsedInOperatingActivities: { units: { USD: [duration(80)] } },
+        PaymentsForPropertyPlantAndEquipment: { units: { USD: [duration(-20)] } },
+        DebtCurrent: { units: { USD: [instant(10)] } },
+        LongTermDebtCurrent: { units: { USD: [instant(5)] } },
+        DebtNoncurrent: { units: { USD: [instant(30)] } },
+        StockholdersEquity: { units: { USD: [instant(100)] } },
+      },
+    },
+  }
+  const annual = normalizeSecCompanyFacts(company).annual[0]
+  assert.equal(annual.capitalExpenditure, -20)
+  assert.equal(annual.sources.capitalExpenditure.reportedSign, 'negative')
+  assert.equal(annual.sources.capitalExpenditure.normalizedMagnitude, 20)
+  assert.equal(annual.totalDebt, 45)
+  assert.equal(annual.sources.totalDebt.directOrCalculated, 'calculated')
+})
+
+test('acquisitions are not mistaken for CapEx', () => {
+  const duration = (val) => observation('2025-01-01', '2025-12-31', val, '10-K', 2025, 'FY')
+  const company = {
+    facts: {
+      'us-gaap': {
+        RevenueFromContractWithCustomerExcludingAssessedTax: { units: { USD: [duration(100)] } },
+        PaymentsToAcquireBusinessesNetOfCashAcquired: { units: { USD: [duration(25)] } },
+      },
+    },
+  }
+  const annual = normalizeSecCompanyFacts(company).annual[0]
+  assert.equal(annual.capitalExpenditure, null)
 })
 
 test('SEC normalization uses compatible tag aliases and derives only supported missing concepts', () => {
@@ -198,6 +267,34 @@ test('SEC normalization uses compatible tag aliases and derives only supported m
   assert.equal(annual.totalDebt, 24)
   assert.equal(annual.totalAssets, 100)
   assert.equal(annual.shareholdersEquity, 70)
+})
+
+test('newer annual filing selects the full FY2025 period instead of its FY2024 comparative value', () => {
+  const facts = companyFacts()
+  const revenue = facts.facts['us-gaap'].RevenueFromContractWithCustomerExcludingAssessedTax.units.USD
+  revenue.push(
+    observation('2025-01-01', '2025-12-31', 75048000000, '10-K', 2025, 'FY', '2026-01-29', 'new-2025'),
+    observation('2024-01-01', '2024-12-31', 71043000000, '10-K', 2025, 'FY', '2026-01-29', 'new-2025'),
+  )
+  const annual = normalizeSecCompanyFacts(facts).annual
+  const fy2025 = annual.find((row) => row.fiscalYear === 2025)
+  assert.equal(fy2025.revenue, 75048000000)
+  assert.equal(fy2025.periodEnd, '2025-12-31')
+  assert.equal(fy2025.accessionNumber, 'new-2025')
+})
+
+test('gross profit rejects operating income substitutions while preserving operating margin inputs', () => {
+  const facts = companyFacts()
+  facts.facts['us-gaap'].GrossProfit = { units: { USD: [
+    { start: '2024-01-01', end: '2024-12-31', val: 120, form: '10-K', fy: 2024, fp: 'FY', filed: '2025-02-20', accn: 'gross-2024' },
+  ] } }
+  facts.facts['us-gaap'].OperatingIncomeLoss = { units: { USD: [
+    { start: '2024-01-01', end: '2024-12-31', val: 120, form: '10-K', fy: 2024, fp: 'FY', filed: '2025-02-20', accn: 'operating-2024' },
+  ] } }
+  const annual = normalizeSecCompanyFacts(facts).annual.find((row) => row.fiscalYear === 2024)
+  assert.equal(annual.grossProfit, null)
+  assert.match(annual.unavailableReasons.grossProfit, /Gross profit concept/i)
+  assert.equal(annual.operatingIncome, 120)
 })
 
 test('SEC does not infer missing debt components or substitute equity including noncontrolling interests', () => {

@@ -2,6 +2,7 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { authService } from '../services/authService.js'
 import { supabaseConfigured } from '../services/supabaseClient.js'
+import { setLocale, normalizeLocale } from '../i18n.js'
 
 const AuthContext = createContext(null)
 
@@ -10,13 +11,17 @@ function readStoredTheme(preferences) {
   return 'system'
 }
 
-export function applyTheme(theme, density = 'cozy') {
+function applyTheme(theme, density = 'cozy') {
   const resolved = theme === 'system'
     ? (window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
     : theme
   document.documentElement.dataset.theme = resolved
   document.documentElement.dataset.density = density
   document.documentElement.style.colorScheme = resolved
+}
+
+function applyLocale(language) {
+  setLocale(normalizeLocale(language))
 }
 
 export function AuthProvider({ children }) {
@@ -35,6 +40,7 @@ export function AuthProvider({ children }) {
       setPreferences(null)
       setLoading(false)
       applyTheme('light', 'cozy')
+      applyLocale('en')
       return
     }
     setLoading(true)
@@ -45,6 +51,7 @@ export function AuthProvider({ children }) {
       setProfile(account.profile)
       setPreferences(account.preferences)
       applyTheme(readStoredTheme(account.preferences), account.preferences?.density || 'cozy')
+      applyLocale(account.preferences?.language)
     } catch (error) {
       setAuthError(error.message)
       setProfile(null)
@@ -101,6 +108,7 @@ export function AuthProvider({ children }) {
     setPreferencesLocally: (next) => {
       setPreferences(next)
       applyTheme(readStoredTheme(next), next?.density || 'cozy')
+      applyLocale(next?.language)
     },
   }), [session, authUser, profile, preferences, accountStatus, role, loading, authError])
 

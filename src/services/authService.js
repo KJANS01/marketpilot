@@ -52,7 +52,7 @@ export const authService = {
   },
   updatePreferences: async (userId, fields) => {
     const allowed = {}
-    for (const key of ['language', 'theme', 'density', 'preferred_currency', 'default_landing_page']) {
+    for (const key of ['language', 'theme', 'density', 'preferred_currency', 'default_landing_page', 'stock_analysis_config', 'stock_analysis_profiles']) {
       if (Object.hasOwn(fields, key)) allowed[key] = fields[key]
     }
     const { data, error } = await requireClient().from('user_preferences').upsert(

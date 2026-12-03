@@ -20,6 +20,7 @@ const CACHE_TYPES = Object.freeze({
   financials: 'financials',
   secTickerDirectory: 'secTickerDirectory',
   secCompanyFacts: 'secCompanyFacts',
+  secSubmissions: 'secSubmissions',
   news: 'news',
   analystData: 'analystData',
   coverage: 'coverage',
@@ -227,8 +228,32 @@ export function createMarketApiServer({
       throw error
     }
     const cik = padCik(mapping.cik)
+    let latestAnnualAccession = null
+    let latestQuarterAccession = null
+    try {
+      const submissions = await cachedFetch(
+        `secSubmissions:${cik}`,
+        CACHE_TYPES.secSubmissions,
+        () => fetchSecJson(`https://data.sec.gov/submissions/CIK${cik}.json`),
+      )
+      const recent = submissions.data?.filings?.recent ?? submissions.data?.recent ?? null
+      if (recent && Array.isArray(recent.form) && Array.isArray(recent.accessionNumber)) {
+        for (let index = 0; index < recent.form.length; index += 1) {
+          const form = String(recent.form[index] ?? '').toUpperCase()
+          if (!latestAnnualAccession && /^10-K\/?A?$/.test(form)) {
+            latestAnnualAccession = recent.accessionNumber[index] ?? null
+          }
+          if (!latestQuarterAccession && /^10-Q\/?A?$/.test(form)) {
+            latestQuarterAccession = recent.accessionNumber[index] ?? null
+          }
+          if (latestAnnualAccession && latestQuarterAccession) break
+        }
+      }
+    } catch {
+      latestAnnualAccession = null
+    }
     const facts = await cachedFetch(
-      `secCompanyFacts:${cik}`,
+      `secCompanyFacts:${cik}:${latestAnnualAccession ?? 'unknown'}:${latestQuarterAccession ?? 'unknown'}:v3`,
       CACHE_TYPES.secCompanyFacts,
       () => fetchSecJson(`https://data.sec.gov/api/xbrl/companyfacts/CIK${cik}.json`),
     )
@@ -252,6 +277,12 @@ export function createMarketApiServer({
         stale: facts.metadata.stale || directory.metadata.stale,
         warning: facts.metadata.warning ?? directory.metadata.warning ?? null,
         cacheTimestamp: facts.metadata.timestamp,
+        normalizedSchemaVersion: 3,
+        latestAnnualAccession: normalized.annual?.[0]?.accessionNumber ?? null,
+        latestAnnualDate: normalized.annual?.[0]?.filedAt ?? null,
+        latestQuarterAccession: normalized.quarterly?.[0]?.accessionNumber ?? null,
+        latestQuarterDate: normalized.quarterly?.[0]?.filedAt ?? null,
+        fetchedAt: facts.metadata.timestamp,
       },
     }
   }
@@ -1565,49 +1596,43 @@ export function createMarketApiServer({
     }
     if (pathname === '/api/market/financials') {
       const period = searchParams.get('period') === 'quarterly' ? 'quarterly' : 'annual'
-      const result = await cachedFetch(
-        `financials${suffix}:${period}`,
-        CACHE_TYPES.financials,
-        async () => {
-          try {
-            return await getSecFinancials(symbol, period)
-          } catch (secError) {
-            if (secError.code === 'SEC_CIK_NOT_FOUND') {
-              const error = new Error(secError.code === 'SEC_CIK_NOT_FOUND'
-                ? secError.message
-                : 'SEC ticker mapping is unavailable; Finnhub fallback was not used because the company mapping could not be verified.')
-              error.code = secError.code === 'SEC_CIK_NOT_FOUND' ? secError.code : 'FINANCIALS_UNAVAILABLE'
-              error.status = secError.status ?? 502
-              throw error
-            }
-            try {
-              const fallback = await fetchFinnhub('/stock/financials-reported', { symbol, freq: period })
-              return {
-                ...fallback,
-                metadata: {
-                  provider: 'Finnhub',
-                  sourceType: 'fallback reported statement',
-                  fallbackReason: secError.message,
-                },
-              }
-            } catch {
-              const error = new Error('SEC and Finnhub reported financial statements are unavailable.')
-              error.code = 'FINANCIALS_UNAVAILABLE'
-              error.status = 502
-              throw error
-            }
+      let result
+      try {
+        result = await getSecFinancials(symbol, period)
+      } catch (secError) {
+        if (secError.code === 'SEC_CIK_NOT_FOUND') {
+          const error = new Error(secError.message)
+          error.code = 'SEC_CIK_NOT_FOUND'
+          error.status = secError.status ?? 404
+          throw error
+        }
+        try {
+          const fallback = await fetchFinnhub('/stock/financials-reported', { symbol, freq: period })
+          result = {
+            ...fallback,
+            metadata: {
+              provider: 'Finnhub',
+              sourceType: 'fallback reported statement',
+              fallbackReason: secError.message,
+            },
           }
-        },
-      )
+        } catch {
+          const error = new Error('SEC and Finnhub reported financial statements are unavailable.')
+          error.code = 'FINANCIALS_UNAVAILABLE'
+          error.status = 502
+          throw error
+        }
+      }
       const providerMetadata = result.data?.metadata ?? {}
+      const outerMetadata = {
+        ...result.metadata,
+        ...providerMetadata,
+        timestamp: result.metadata?.timestamp ?? providerMetadata.timestamp,
+        stale: result.metadata?.stale === true || providerMetadata.stale === true,
+      }
       return {
-        ...result,
-        metadata: {
-          ...result.metadata,
-          ...providerMetadata,
-          timestamp: result.metadata.timestamp,
-          stale: result.metadata.stale === true || providerMetadata.stale === true,
-        },
+        data: result,
+        metadata: outerMetadata,
       }
     }
     if (pathname === '/api/market/news') {

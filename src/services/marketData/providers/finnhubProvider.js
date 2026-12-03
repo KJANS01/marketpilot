@@ -170,6 +170,14 @@ export function normalizeFundamentals(metrics, responseMetadata = {}) {
     const value = metricValue(metrics, ...keys)
     return value === null ? null : value / 100
   }
+  const hasQuarterlyBalanceSheet = [
+    'cashAndCashEquivalentsQuarterly',
+    'totalDebtQuarterly',
+    'totalDebt/totalEquityQuarterly',
+    'currentRatioQuarterly',
+    'quickRatioQuarterly',
+  ].some((key) => metricValue(metrics, key) !== null)
+  const balanceSheetPeriod = hasQuarterlyBalanceSheet ? 'Quarterly' : 'Annual'
   const marketCapMillions = metricValue(metrics, 'marketCapitalization')
   const marketCap = marketCapMillions === null ? null : marketCapMillions * 1_000_000
   const marketCapObject = marketCap === null ? null : {
@@ -182,8 +190,8 @@ export function normalizeFundamentals(metrics, responseMetadata = {}) {
     sourceUnit: 'millions of USD',
     asOf: responseMetadata.timestamp ?? null,
   }
-  const cash = metricValue(metrics, 'cashAndCashEquivalentsQuarterly', 'cashAndCashEquivalentsAnnual')
-  const totalDebt = metricValue(metrics, 'totalDebtQuarterly', 'totalDebtAnnual')
+  const cash = metricValue(metrics, `cashAndCashEquivalents${balanceSheetPeriod}`)
+  const totalDebt = metricValue(metrics, `totalDebt${balanceSheetPeriod}`)
   return {
     marketCap,
     canonicalMarketCap: marketCapObject,
@@ -246,10 +254,14 @@ export function normalizeFundamentals(metrics, responseMetadata = {}) {
     dividendYield: growthAsFraction('dividendYieldIndicatedAnnual'),
     dividendPayoutRatio: growthAsFraction('payoutRatioTTM'),
     dividendGrowth5Y: growthAsFraction('dividendGrowthRate5Y'),
-    debtEquity: metricValue(metrics, 'totalDebt/totalEquityQuarterly', 'totalDebt/totalEquityAnnual'),
+    debtEquity: metricValue(metrics, `totalDebt/totalEquity${balanceSheetPeriod}`),
+    debtEquityStatus: metricValue(metrics, `totalDebt/totalEquity${balanceSheetPeriod}`) === null
+      ? 'UNAVAILABLE' : 'PROVIDER_REPORTED',
     netDebt: cash !== null && totalDebt !== null ? totalDebt - cash : null,
-    currentRatio: metricValue(metrics, 'currentRatioQuarterly', 'currentRatioAnnual'),
-    quickRatio: metricValue(metrics, 'quickRatioQuarterly', 'quickRatioAnnual'),
+    currentRatio: metricValue(metrics, `currentRatio${balanceSheetPeriod}`),
+    quickRatio: metricValue(metrics, `quickRatio${balanceSheetPeriod}`),
+    balanceSheetPeriod: balanceSheetPeriod.toLowerCase(),
+    balanceSheetAsOf: null,
     cash,
     totalDebt,
     sharesOutstanding: metricValue(metrics, 'sharesOutstanding'),
@@ -578,10 +590,10 @@ export const finnhubProvider = {
       const dividendsPaid = reportValue(cashFlow, ['paymentsofdividends'])
       const shareRepurchases = reportValue(cashFlow, ['purchaseofcommonsstock', 'paymentstoacquireorredeemtreasuryshares'])
       const shortTermInvestments = reportValue(balance, ['shortterminvestments', 'marketablesecurities'])
-      const cashAndEquivalents = reportValue(balance, ['cashandcashequivalentsatcarryingvalue', 'cashcashandequivalentsandshortterminvestments'])
+      const cashAndEquivalents = reportValue(balance, ['cashandcashequivalentsatcarryingvalue'])
       const totalCash = shortTermInvestments !== null && cashAndEquivalents !== null
         ? shortTermInvestments + cashAndEquivalents
-        : cashAndEquivalents
+        : null
       const longTermDebt = reportValue(balance, ['longtermdebtnoncurrent', 'longtermdebtandfinanceleaseobligationsnoncurrent'])
       const shortTermDebt = reportValue(balance, ['longtermdebtcurrent', 'shorttermdebt', 'notespayablecurrent'])
       const totalDebt = reportValue(balance, ['longtermdebtcurrent', 'longtermdebtnoncurrent', 'longtermdebtandfinanceleaseobligationscurrent'])

@@ -12,6 +12,7 @@ export const MARKET_DATA_CACHE_TTL = Object.freeze({
   financials: 24 * 60 * 60 * 1000,
   secTickerDirectory: 24 * 60 * 60 * 1000,
   secCompanyFacts: 24 * 60 * 60 * 1000,
+  secSubmissions: 6 * 60 * 60 * 1000,
   symbolDirectory: 24 * 60 * 60 * 1000,
   universeEnrichment: 0,
   news: 30 * 60 * 1000,
