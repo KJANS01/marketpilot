@@ -211,7 +211,7 @@ export function calculateCoverageSummary(snapshots = []) {
   if (reports.some((report) => {
     const total = coveredStatuses.reduce((count, status) => {
       const key = `${status[0]}${status.slice(1).toLowerCase()}Count`
-      const value = report[key]
+      const value = report[key] ?? 0
       return count + (Number.isInteger(value) && value >= 0 ? value : Number.POSITIVE_INFINITY)
     }, 0)
     return total > denominator
