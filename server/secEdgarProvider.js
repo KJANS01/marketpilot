@@ -4,9 +4,12 @@ const SEC_TAGS = Object.freeze({
   costOfRevenue: ['CostOfRevenue', 'CostOfGoodsAndServicesSold', 'CostOfGoodsSold'],
   grossProfit: ['GrossProfit'],
   operatingIncome: ['OperatingIncomeLoss'],
+  pretaxIncome: ['IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNonrecurring',
+    'IncomeLossFromContinuingOperationsBeforeIncomeTaxes', 'PretaxIncome'],
+  taxExpense: ['IncomeTaxExpenseBenefit'],
   netIncome: ['NetIncomeLoss', 'ProfitLoss'],
   basicEPS: ['EarningsPerShareBasic'],
-  dilutedEPS: ['EarningsPerShareDiluted', 'EarningsPerShareBasicAndDiluted'],
+  dilutedEPS: ['EarningsPerShareDiluted'],
   cashAndEquivalents: ['CashAndCashEquivalentsAtCarryingValue'],
   shortTermInvestments: ['ShortTermInvestments', 'AvailableForSaleSecuritiesCurrent', 'MarketableSecuritiesCurrent'],
   currentAssets: ['AssetsCurrent'],
@@ -30,7 +33,7 @@ const SEC_TAGS = Object.freeze({
 })
 
 const AMOUNT_KEYS = new Set([
-  'revenue', 'costOfRevenue', 'grossProfit', 'operatingIncome', 'netIncome',
+  'revenue', 'costOfRevenue', 'grossProfit', 'operatingIncome', 'pretaxIncome', 'taxExpense', 'netIncome',
   'cashAndEquivalents', 'shortTermInvestments', 'currentAssets', 'currentLiabilities',
   'totalAssets', 'totalLiabilities', 'shortTermDebt', 'currentPortionLongTermDebt', 'longTermDebt', 'totalDebt', 'shareholdersEquity',
   'operatingCashFlow', 'capitalExpenditure', 'dividendsPaid', 'shareRepurchases',
@@ -125,6 +128,9 @@ function provenance(fact, directOrCalculated = 'direct', derivedFrom = []) {
     filedAt: fact?.filed ?? null,
     periodEnd: fact?.end ?? null,
     periodStart: fact?.start ?? null,
+    fiscalYear: fact?.fy ?? null,
+    fiscalPeriod: fact?.fp ?? null,
+    frame: fact?.frame ?? null,
     accessionNumber: fact?.accn ?? null,
     currency: fact?.currency ?? null,
     unit: fact?.unit ?? null,
@@ -157,13 +163,18 @@ function latestForPeriod(facts, predicate) {
 function annualFact(facts, fiscalYear, periodEnd = null, periodStart = null) {
   return latestForPeriod(facts, (fact) => {
     const days = durationDays(fact)
+    const endYear = validDate(fact.end) ? Number(fact.end.slice(0, 4)) : null
+    const fiscalPeriod = String(fact.fp ?? '').trim().toUpperCase()
     return /^10-K\/?A?$/i.test(fact.form ?? '')
       && Number(fact.fy) === fiscalYear
+      && (fiscalPeriod === '' || fiscalPeriod === 'FY')
       && (!periodEnd || fact.end === periodEnd)
       && (!periodStart || fact.start === periodStart)
       && days !== null
       && days >= 330
       && days <= 380
+      && endYear !== null
+      && Math.abs(fiscalYear - endYear) <= 1
   })
 }
 
@@ -203,6 +214,9 @@ function makeRow({ fiscalYear, fiscalQuarter, periodType, periodEnd, factsByKey,
     filedAt: null,
     form: null,
     accessionNumber: null,
+    issuerFiscalYear: fiscalYear,
+    issuerFiscalPeriod: fiscalQuarter ? `Q${fiscalQuarter}` : 'FY',
+    fiscalYearStatus: 'reported',
     currency: 'USD',
     values: {},
     sources: {},
@@ -214,6 +228,11 @@ function makeRow({ fiscalYear, fiscalQuarter, periodType, periodEnd, factsByKey,
     if (fact) {
       provenanceFacts.push(fact)
       row.sources[key] = provenance(fact, fact.directOrCalculated ?? 'direct', fact.derivedFrom ?? [])
+      if (key === 'dilutedEPS') {
+        row.sources[key].splitComparable = false
+        row.sources[key].comparabilityStatus = 'ambiguous'
+        row.sources[key].comparabilityReason = 'Historical EPS values are not confirmed as stock-split comparable.'
+      }
       if (!row.periodStart && fact.start) row.periodStart = fact.start
     }
   }
@@ -284,6 +303,11 @@ function followingDay(value) {
 
 function calcAnnual(concepts) {
   const years = [...new Set(concepts.revenue.filter((fact) => /^10-K\/?A?$/i.test(fact.form ?? '') && durationDays(fact) >= 330)
+    .filter((fact) => {
+      const fiscalPeriod = String(fact.fp ?? '').trim().toUpperCase()
+      return (fiscalPeriod === '' || fiscalPeriod === 'FY')
+        && validDate(fact.end)
+    })
     .map((fact) => Number(fact.fy)).filter(Number.isInteger))].sort((a, b) => b - a)
   return years.map((year) => {
     const revenue = annualFact(concepts.revenue, year)

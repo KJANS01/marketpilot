@@ -23,11 +23,12 @@ export async function loadStockAnalysisData(symbol, service = marketDataService,
     service.getCompanyProfile(symbol),
     service.getFundamentals(symbol),
     service.getEarnings(symbol),
+    typeof service.getAnalystData === 'function' ? service.getAnalystData(symbol) : Promise.resolve(null),
     needsFinancials ? loadStockAnalysisFinancials(symbol, service) : Promise.resolve(null),
     sections.has('news') ? service.getNews(symbol) : Promise.resolve(null),
     service.getMarketStatus(),
   ])
-  const [quoteResult, profileResult, fundamentalsResult, earningsResult, financialsResult, newsResult, marketResult] = results
+  const [quoteResult, profileResult, fundamentalsResult, earningsResult, analystResult, financialsResult, newsResult, marketResult] = results
   const quoteError = quoteResult.status === 'rejected' ? quoteResult.reason : null
   if (quoteError) return { error: quoteError }
 
@@ -38,6 +39,7 @@ export async function loadStockAnalysisData(symbol, service = marketDataService,
       profile: profileResult.status === 'fulfilled' ? profileResult.value : null,
       fundamentals: fundamentalsResult.status === 'fulfilled' ? fundamentalsResult.value : null,
       earnings: earningsResult.status === 'fulfilled' ? earningsResult.value : null,
+      analyst: analystResult.status === 'fulfilled' ? analystResult.value : null,
       annualFinancials: financials?.annualFinancials ?? null,
       quarterlyFinancials: financials?.quarterlyFinancials ?? null,
       financials: financials?.annualFinancials ?? null,
@@ -47,6 +49,7 @@ export async function loadStockAnalysisData(symbol, service = marketDataService,
         profile: profileResult.status === 'rejected' ? profileResult.reason : null,
         fundamentals: fundamentalsResult.status === 'rejected' ? fundamentalsResult.reason : null,
         earnings: earningsResult.status === 'rejected' ? earningsResult.reason : null,
+        analyst: analystResult.status === 'rejected' ? analystResult.reason : null,
         annualFinancials: financials?.annualError
           ?? (financialsResult.status === 'rejected' ? financialsResult.reason : null),
         quarterlyFinancials: financials?.quarterlyError

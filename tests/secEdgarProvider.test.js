@@ -144,8 +144,13 @@ test('company facts keep annual and quarterly periods separate and derive YTD qu
   assert.equal(quarter4.operatingCashFlow, 60)
   assert.equal(quarter4.capitalExpenditure, 20)
   assert.equal(annual2024.totalDebt, 120)
+  assert.equal(annual2024.issuerFiscalYear, 2024)
+  assert.equal(annual2024.issuerFiscalPeriod, 'FY')
+  assert.equal(annual2024.periodEnd, '2024-12-31')
   assert.equal(annual2024.currentPortionLongTermDebt, 0)
   assert.equal(annual2024.sharesOutstanding, 4_000_000_000)
+  assert.equal(annual2024.sources.dilutedEPS.splitComparable, false)
+  assert.equal(annual2024.sources.dilutedEPS.comparabilityStatus, 'ambiguous')
   assert.equal(quarter4.periodType, 'quarterly')
   assert.equal(result.quarterly.every((row) => row.form === '10-Q' || row.form === '10-K' || row.form === '10-Q/A'), true)
 })
@@ -167,7 +172,7 @@ test('SEC normalization uses compatible tag aliases and derives only supported m
         SalesRevenueNet: { units: { USD: [durationFact(100)] } },
         CostOfGoodsAndServicesSold: { units: { USD: [durationFact(40)] } },
         ProfitLoss: { units: { USD: [durationFact(12)] } },
-        EarningsPerShareBasicAndDiluted: { units: { 'USD/shares': [durationFact(2.4)] } },
+        EarningsPerShareDiluted: { units: { 'USD/shares': [durationFact(2.4)] } },
         NetCashProvidedByUsedInOperatingActivities: { units: { USD: [durationFact(30)] } },
         PaymentsToAcquirePropertyPlantAndEquipmentAndIntangibleAssets: { units: { USD: [durationFact(5)] } },
         CashAndCashEquivalentsAtCarryingValue: { units: { USD: [instantFact(10)] } },

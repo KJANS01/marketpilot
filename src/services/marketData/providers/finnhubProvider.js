@@ -7,6 +7,33 @@ function finiteOrNull(value) {
   return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
 
+function validIsoDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null
+  const date = new Date(`${value}T00:00:00Z`)
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value ? date : null
+}
+
+export function normalizeRecommendationTrend(rows = []) {
+  if (!Array.isArray(rows)) return []
+  return rows.map((row) => ({
+    period: typeof row?.period === 'string' ? row.period : null,
+    strongBuy: finiteOrNull(row?.strongBuy),
+    buy: finiteOrNull(row?.buy),
+    hold: finiteOrNull(row?.hold),
+    sell: finiteOrNull(row?.sell),
+    strongSell: finiteOrNull(row?.strongSell),
+    status: 'ESTIMATED',
+    source: 'Finnhub',
+    providerField: 'stock/recommendation',
+  })).filter((row) => row.period !== null)
+}
+
+export function normalizePeers(rows = []) {
+  return Array.isArray(rows)
+    ? [...new Set(rows.filter((symbol) => typeof symbol === 'string').map((symbol) => symbol.trim().toUpperCase()).filter(Boolean))]
+    : []
+}
+
 async function request(path, params = {}) {
   const url = new URL(`${API_BASE}/${path}`, window.location.origin)
   for (const [key, value] of Object.entries(params)) {
@@ -138,33 +165,60 @@ function normalizeQuote(symbol, quote) {
   }
 }
 
-function normalizeFundamentals(metrics) {
+export function normalizeFundamentals(metrics, responseMetadata = {}) {
   const growthAsFraction = (...keys) => {
     const value = metricValue(metrics, ...keys)
     return value === null ? null : value / 100
   }
-  const marketCap = metricValue(metrics, 'marketCapitalization')
+  const marketCapMillions = metricValue(metrics, 'marketCapitalization')
+  const marketCap = marketCapMillions === null ? null : marketCapMillions * 1_000_000
+  const marketCapObject = marketCap === null ? null : {
+    value: marketCap,
+    currency: 'USD',
+    unit: 'USD',
+    status: 'reported',
+    source: 'Finnhub',
+    providerField: 'marketCapitalization',
+    sourceUnit: 'millions of USD',
+    asOf: responseMetadata.timestamp ?? null,
+  }
   const cash = metricValue(metrics, 'cashAndCashEquivalentsQuarterly', 'cashAndCashEquivalentsAnnual')
   const totalDebt = metricValue(metrics, 'totalDebtQuarterly', 'totalDebtAnnual')
   return {
-    marketCap: marketCap === null ? null : marketCap * 1_000_000,
-    trailingPe: metricValue(metrics, 'peTTM', 'peBasicExclExtraTTM'),
-    forwardPe: metricValue(metrics, 'peForward'),
+    marketCap,
+    canonicalMarketCap: marketCapObject,
+    dataUnavailableReasons: {
+      epsGrowth: 'Historical EPS values are not confirmed as stock-split comparable.',
+      epsGrowth3Y: 'Historical EPS values are not confirmed as stock-split comparable.',
+      epsGrowth5Y: 'Historical EPS values are not confirmed as stock-split comparable.',
+      forwardPe: 'The provider forward P/E horizon could not be verified; the denominator is not presented as next-fiscal-year or NTM.',
+    },
+    trailingPe: (() => {
+      const value = metricValue(metrics, 'peTTM', 'peBasicExclExtraTTM')
+      return value !== null && value > 0 ? value : null
+    })(),
+    trailingPeStatus: 'provider-reported',
+    trailingPeSource: 'Finnhub peTTM',
+    providerForwardPe: metricValue(metrics, 'peForward'),
+    forwardPe: null,
+    forwardPeStatus: 'unavailable',
+    forwardPeLabel: 'Forward P/E unavailable: provider estimate horizon is unverified',
+    forwardPeSource: 'Finnhub peForward',
     peg: metricValue(metrics, 'pegRatio'),
     priceSales: metricValue(metrics, 'psTTM'),
     priceBook: metricValue(metrics, 'pbQuarterly', 'pbAnnual'),
     evEbitda: metricValue(metrics, 'evEbitdaTTM'),
     enterpriseValue: marketCap === null || cash === null || totalDebt === null
       ? null
-      : marketCap * 1_000_000 + totalDebt - cash,
+      : marketCap + totalDebt - cash,
     eps: metricValue(metrics, 'epsTTM', 'epsBasicExclExtraItemsTTM'),
     revenue: metricValue(metrics, 'revenueTTM'),
     revenueGrowth: growthAsFraction('revenueGrowthTTMYoy'),
     revenueGrowth3Y: growthAsFraction('revenueGrowth3Y'),
     revenueGrowth5Y: growthAsFraction('revenueGrowth5Y'),
-    epsGrowth: growthAsFraction('epsGrowthTTMYoy', 'earningsGrowthTTMYoy'),
-    epsGrowth3Y: growthAsFraction('epsGrowth3Y'),
-    epsGrowth5Y: growthAsFraction('epsGrowth5Y'),
+    epsGrowth: null,
+    epsGrowth3Y: null,
+    epsGrowth5Y: null,
     freeCashFlowGrowth: growthAsFraction('freeCashFlowGrowthTTMYoy'),
     operatingIncomeGrowth: growthAsFraction('operatingIncomeGrowthTTMYoy'),
     netIncomeGrowth: growthAsFraction('netIncomeGrowthTTMYoy'),
@@ -175,7 +229,7 @@ function normalizeFundamentals(metrics) {
     roa: growthAsFraction('roaTTM'),
     roic: growthAsFraction('roicTTM'),
     netIncome: metricValue(metrics, 'netIncomeTTM'),
-    earningsGrowth: growthAsFraction('epsGrowthTTMYoy', 'earningsGrowthTTMYoy'),
+    earningsGrowth: null,
     freeCashFlow: metricValue(metrics, 'freeCashFlowTTM'),
     operatingCashFlow: metricValue(metrics, 'operatingCashFlowTTM', 'cashFlowFromOperationsTTM'),
     ebitda: metricValue(metrics, 'ebitdaTTM'),
@@ -184,7 +238,7 @@ function normalizeFundamentals(metrics) {
       ? metricValue(metrics, 'operatingCashFlowTTM', 'cashFlowFromOperationsTTM') / metricValue(metrics, 'netIncomeTTM')
       : null,
     fcfYield: marketCap && marketCap > 0 && metricValue(metrics, 'freeCashFlowTTM') !== null
-      ? metricValue(metrics, 'freeCashFlowTTM') / (marketCap * 1_000_000)
+      ? metricValue(metrics, 'freeCashFlowTTM') / marketCap
       : null,
     earningsYield: metricValue(metrics, 'peTTM', 'peBasicExclExtraTTM') > 0
       ? 1 / metricValue(metrics, 'peTTM', 'peBasicExclExtraTTM')
@@ -206,17 +260,33 @@ function normalizeFundamentals(metrics) {
   }
 }
 
-function normalizeEarnings(data) {
+export function normalizeEarnings(data, now = Date.now()) {
   const earnings = Array.isArray(data?.earnings) ? data.earnings
     : Array.isArray(data) ? data : []
   const calendarRows = Array.isArray(data?.calendar?.earningsCalendar)
     ? data.calendar.earningsCalendar
     : []
+  const today = new Date(now)
+  today.setUTCHours(0, 0, 0, 0)
   const future = calendarRows
-    .filter((item) => typeof item?.epsEstimate === 'number' && Number.isFinite(item.epsEstimate))
-    .sort((left, right) => String(left.date || '').localeCompare(String(right.date || '')))[0]
+    .filter((item) => {
+      const date = validIsoDate(item?.date)
+      return date !== null && date >= today
+        && (Number.isFinite(item?.epsEstimate) || Number.isFinite(item?.revenueEstimate))
+    })
+    .sort((left, right) => String(left.date || '').localeCompare(String(right.date || '')))[0] ?? null
   const sorted = earnings
     .filter((item) => item && (item.period || Number.isFinite(item.actual)))
+    .filter((item) => {
+      const providerPeriod = validIsoDate(item?.period)
+      if (!providerPeriod) return true
+      return providerPeriod <= today
+    })
+    .filter((item, index, rows) => rows.findIndex((candidate) => (
+      candidate.period === item.period
+      && candidate.quarter === item.quarter
+      && candidate.year === item.year
+    )) === index)
     .sort((left, right) => String(right.period || '').localeCompare(String(left.period || '')))
   const latest = sorted[0] ?? null
   if (!latest) return null
@@ -234,7 +304,18 @@ function normalizeEarnings(data) {
     latestQuarter: Number.isFinite(latest.quarter) && Number.isFinite(latest.year)
       ? `Q${latest.quarter} FY${latest.year}`
       : null,
-    reportDate: latest.period || null,
+    providerPeriod: latest.period || null,
+    providerEventDate: latest.period || null,
+    reportDate: null,
+    fiscalQuarter: Number.isFinite(latest.quarter) ? latest.quarter : null,
+    fiscalYear: Number.isFinite(latest.year) ? latest.year : null,
+    earningsStatus: 'reported',
+    fiscalPeriodStatus: 'ambiguous',
+    dateFields: {
+      fiscalQuarterEnd: null,
+      earningsAnnouncementDate: null,
+      upcomingEstimatedDate: future?.date || null,
+    },
     epsActual,
     epsEstimate,
     revenueActual,
@@ -388,11 +469,23 @@ export const finnhubProvider = {
         companyName: profile.name,
         exchange: profile.exchange || null,
         sector: null,
-        industry: null,
+        industry: profile.finnhubIndustry || null,
         description: null,
         marketCap: finiteOrNull(profile.marketCapitalization) === null
           ? null
           : profile.marketCapitalization * 1_000_000,
+        canonicalMarketCap: finiteOrNull(profile.marketCapitalization) === null
+          ? null
+          : {
+              value: profile.marketCapitalization * 1_000_000,
+              currency: profile.currency || 'USD',
+              unit: 'USD',
+              status: 'reported',
+              source: 'Finnhub',
+              providerField: 'marketCapitalization',
+              sourceUnit: 'millions of USD',
+              asOf: response.metadata?.timestamp ?? null,
+            },
         country: profile.country || null,
         currency: profile.currency || 'USD',
         logo: profile.logo || null,
@@ -410,7 +503,23 @@ export const finnhubProvider = {
       throw new MarketDataError(`Fundamentals are unavailable for ${normalized} under the current provider entitlement.`, 'DATA_UNAVAILABLE')
     }
     return {
-      data: normalizeFundamentals(metrics),
+      data: normalizeFundamentals(metrics, response.metadata),
+      metadata: metadata(response),
+    }
+  },
+
+  async getAnalystData(symbol) {
+    const normalized = requireSymbol(symbol)
+    const response = await request('analyst', { symbol: normalized })
+    const raw = response.data?.data ?? response.data ?? {}
+    return {
+      data: {
+        ...raw,
+        recommendationConsensus: normalizeRecommendationTrend(
+          raw.recommendationConsensus ?? raw.recommendations?.data,
+        ),
+        peers: normalizePeers(raw.peers?.data),
+      },
       metadata: metadata(response),
     }
   },

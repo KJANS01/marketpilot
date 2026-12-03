@@ -17,6 +17,10 @@ function compatibleSource(left, right, key) {
   const rightSource = right?.sources?.[key]
   if (leftSource?.currency && rightSource?.currency && leftSource.currency !== rightSource.currency) return false
   if (leftSource?.unit && rightSource?.unit && leftSource.unit !== rightSource.unit) return false
+  if (key === 'dilutedEPS' && (
+    leftSource?.splitComparable !== true
+    || rightSource?.splitComparable !== true
+  )) return false
   return !left?.currency || !right?.currency || left.currency === right.currency
 }
 
@@ -54,10 +58,13 @@ export function calculateFinancialMetrics(periods = []) {
       const revenue = finiteOrNull(row.revenue)
       const grossProfit = finiteOrNull(row.grossProfit)
       const operatingIncome = finiteOrNull(row.operatingIncome)
+      const pretaxIncome = finiteOrNull(row.pretaxIncome)
+      const taxExpense = finiteOrNull(row.taxExpense)
       const netIncome = finiteOrNull(row.netIncome)
       const totalCash = finiteOrNull(row.totalCash)
       const cashAndEquivalents = finiteOrNull(row.cashAndEquivalents)
       const effectiveCash = totalCash ?? cashAndEquivalents
+      const shortTermInvestments = finiteOrNull(row.shortTermInvestments)
       const totalDebt = finiteOrNull(row.totalDebt)
       const shareholdersEquity = finiteOrNull(row.shareholdersEquity)
       const currentAssets = finiteOrNull(row.currentAssets)
@@ -77,9 +84,21 @@ export function calculateFinancialMetrics(periods = []) {
         currentRatio: currentAssets !== null && currentLiabilities !== null && currentLiabilities !== 0
           && compatibleInputs(row, 'currentAssets', 'currentLiabilities')
           ? currentAssets / currentLiabilities : null,
+        quickRatio: (cashAndEquivalents !== null || shortTermInvestments !== null)
+          && currentLiabilities !== null && currentLiabilities !== 0
+          ? ((cashAndEquivalents ?? 0) + (shortTermInvestments ?? 0)) / currentLiabilities : null,
         debtEquity: totalDebt !== null && shareholdersEquity !== null && shareholdersEquity !== 0
           && compatibleInputs(row, 'totalDebt', 'shareholdersEquity')
           ? totalDebt / shareholdersEquity : null,
+        fcfMargin: freeCashFlow !== null && revenue !== null && revenue !== 0
+          && compatibleInputs(row, 'operatingCashFlow', 'revenue')
+          ? freeCashFlow / revenue : null,
+        effectiveTaxRate: taxExpense !== null && pretaxIncome !== null
+          && pretaxIncome !== 0 && taxExpense >= 0
+          ? taxExpense / pretaxIncome : null,
+        investedCapital: totalDebt !== null && shareholdersEquity !== null && effectiveCash !== null
+          && compatibleInputs(row, 'totalDebt', 'shareholdersEquity')
+          ? totalDebt + shareholdersEquity - effectiveCash : null,
         cashConversion: operatingCashFlow !== null && netIncome !== null && netIncome > 0
           && compatibleInputs(row, 'operatingCashFlow', 'netIncome')
           ? operatingCashFlow / netIncome : null,
@@ -160,6 +179,8 @@ export function calculateTtmMetrics(periods = []) {
     ['revenue', 'revenueTtm'],
     ['grossProfit', 'grossProfitTtm'],
     ['operatingIncome', 'operatingIncomeTtm'],
+    ['pretaxIncome', 'pretaxIncomeTtm'],
+    ['taxExpense', 'taxExpenseTtm'],
     ['netIncome', 'netIncomeTtm'],
     ['dilutedEPS', 'dilutedEpsTtm'],
     ['operatingCashFlow', 'operatingCashFlowTtm'],
@@ -184,6 +205,34 @@ export function calculateTtmMetrics(periods = []) {
     && openingEquity.shareholdersEquity + closingEquity.shareholdersEquity !== 0
     ? values.netIncomeTtm / ((openingEquity.shareholdersEquity + closingEquity.shareholdersEquity) / 2)
     : null
+  values.fcfMarginTtm = values.freeCashFlowTtm !== null && values.revenueTtm !== null && values.revenueTtm !== 0
+    ? values.freeCashFlowTtm / values.revenueTtm
+    : null
+  values.effectiveTaxRateTtm = values.taxExpenseTtm !== null && values.pretaxIncomeTtm !== null
+    && values.pretaxIncomeTtm !== 0 && values.taxExpenseTtm >= 0
+    ? values.taxExpenseTtm / values.pretaxIncomeTtm
+    : null
+  const openingInvested = Number.isFinite(openingEquity?.totalDebt)
+    && Number.isFinite(openingEquity?.shareholdersEquity)
+    && Number.isFinite(openingEquity?.totalCash)
+    ? openingEquity.totalDebt + openingEquity.shareholdersEquity - openingEquity.totalCash
+    : null
+  const closingInvested = Number.isFinite(closingEquity?.totalDebt)
+    && Number.isFinite(closingEquity?.shareholdersEquity)
+    && Number.isFinite(closingEquity?.totalCash)
+    ? closingEquity.totalDebt + closingEquity.shareholdersEquity - closingEquity.totalCash
+    : null
+  const nopat = values.operatingIncomeTtm !== null && values.effectiveTaxRateTtm !== null
+    ? values.operatingIncomeTtm * (1 - values.effectiveTaxRateTtm)
+    : null
+  const averageInvested = openingInvested !== null && closingInvested !== null
+    ? (openingInvested + closingInvested) / 2
+    : null
+  values.nopatTtm = nopat
+  values.investedCapitalAverageTtm = averageInvested
+  values.roicTtm = nopat !== null && averageInvested !== null && averageInvested !== 0
+    ? nopat / averageInvested
+    : null
   return {
     ...values,
     periodEnd: latest.at(-1).periodEnd,
@@ -193,12 +242,11 @@ export function calculateTtmMetrics(periods = []) {
   }
 }
 
-export function enrichFundamentals(directFundamentals = {}, { periods = [], quote = null, forwardEps = null } = {}) {
+export function enrichFundamentals(directFundamentals = {}, { periods = [] } = {}) {
   const enriched = { ...(directFundamentals ?? {}) }
   enriched.calculatedFields = []
   enriched.dataSources = { ...(directFundamentals?.dataSources ?? {}) }
   enriched.dataUnavailableReasons = { ...(directFundamentals?.dataUnavailableReasons ?? {}) }
-  enriched.forwardEps = finiteOrNull(forwardEps)
   const secPeriods = periods.filter((row) => row?.sources && Object.values(row.sources).some((source) => source?.form?.startsWith('10-')))
   const ttm = calculateTtmMetrics(secPeriods)
   const secAnnual = compareComparablePeriods(secPeriods, 'annual')
@@ -207,7 +255,7 @@ export function enrichFundamentals(directFundamentals = {}, { periods = [], quot
   const latestSecQuarter = secQuarterly[0] ?? null
   if (ttm) {
     enriched.ttm = ttm
-    for (const key of ['revenueTtm', 'grossProfitTtm', 'operatingIncomeTtm', 'netIncomeTtm', 'dilutedEpsTtm', 'operatingCashFlowTtm', 'freeCashFlowTtm']) {
+    for (const key of ['revenueTtm', 'grossProfitTtm', 'operatingIncomeTtm', 'pretaxIncomeTtm', 'taxExpenseTtm', 'netIncomeTtm', 'dilutedEpsTtm', 'operatingCashFlowTtm', 'freeCashFlowTtm', 'fcfMarginTtm', 'effectiveTaxRateTtm', 'roicTtm']) {
       if (Number.isFinite(ttm[key])) enriched.calculatedFields.push(key)
     }
   }
@@ -217,13 +265,9 @@ export function enrichFundamentals(directFundamentals = {}, { periods = [], quot
     enriched.dataUnavailableReasons.roe = 'TTM net income or both opening and closing SEC-reported equity values are unavailable.'
   }
   if (enriched.forwardPe === null || enriched.forwardPe === undefined) {
-    const price = finiteOrNull(quote?.price)
-    const compatibleForwardEps = finiteOrNull(enriched.forwardEps)
-    enriched.forwardPe = price !== null && compatibleForwardEps !== null && compatibleForwardEps !== 0
-      ? price / compatibleForwardEps
-      : null
-    if (enriched.forwardPe !== null) enriched.calculatedFields.push('forwardPe')
-    if (enriched.forwardPe !== null) enriched.dataSources.forwardPe = 'Calculated from Finnhub estimate'
+    enriched.forwardPe = null
+    enriched.forwardPeStatus = 'unavailable'
+    enriched.dataUnavailableReasons.forwardPe = 'The provider estimate horizon could not be verified; next-fiscal-year or NTM EPS is unavailable.'
   }
   const latest = calculateFinancialMetrics(secPeriods.length ? secPeriods : periods)[0] ?? null
   if (!latest) return enriched
@@ -237,9 +281,9 @@ export function enrichFundamentals(directFundamentals = {}, { periods = [], quot
       revenueGrowth: latestSecQuarter?.revenueYoy ?? latestSecAnnual?.revenueYoy,
       revenueGrowth3Y: latestSecAnnual?.revenueCagr3Y,
       revenueGrowth5Y: latestSecAnnual?.revenueCagr5Y,
-      epsGrowth: latestSecQuarter?.dilutedEPSYoy ?? latestSecAnnual?.dilutedEPSYoy,
-      epsGrowth3Y: latestSecAnnual?.dilutedEPSCagr3Y,
-      epsGrowth5Y: latestSecAnnual?.dilutedEPSCagr5Y,
+      epsGrowth: null,
+      epsGrowth3Y: null,
+      epsGrowth5Y: null,
       operatingIncomeGrowth: latestSecQuarter?.operatingIncomeYoy ?? latestSecAnnual?.operatingIncomeYoy,
       netIncomeGrowth: latestSecQuarter?.netIncomeYoy ?? latestSecAnnual?.netIncomeYoy,
       freeCashFlowGrowth: latestSecQuarter?.freeCashFlowYoy ?? latestSecAnnual?.freeCashFlowYoy,
@@ -250,6 +294,10 @@ export function enrichFundamentals(directFundamentals = {}, { periods = [], quot
         enriched.dataSources[key] = 'Calculated from aligned SEC reported periods'
         if (!enriched.calculatedFields.includes(key)) enriched.calculatedFields.push(key)
       }
+    }
+    for (const key of ['epsGrowth', 'epsGrowth3Y', 'epsGrowth5Y', 'earningsGrowth']) {
+      enriched[key] = null
+      enriched.dataUnavailableReasons[key] = 'Historical EPS values are not confirmed as stock-split comparable.'
     }
     if (reportedRevenue !== null) enriched.revenue = reportedRevenue
     if (reportedNetIncome !== null) enriched.netIncome = reportedNetIncome
@@ -264,12 +312,23 @@ export function enrichFundamentals(directFundamentals = {}, { periods = [], quot
     if (marginRevenue && grossProfitForMargin !== null) enriched.grossMargin = grossProfitForMargin / marginRevenue
     if (marginRevenue && operatingIncomeForMargin !== null) enriched.operatingMargin = operatingIncomeForMargin / marginRevenue
     if (marginRevenue && netIncomeForMargin !== null) enriched.netMargin = netIncomeForMargin / marginRevenue
+    if (Number.isFinite(ttm?.fcfMarginTtm)) {
+      enriched.fcfMargin = ttm.fcfMarginTtm
+      enriched.dataSources.fcfMargin = 'Calculated from SEC EDGAR TTM free cash flow and revenue'
+      if (!enriched.calculatedFields.includes('fcfMargin')) enriched.calculatedFields.push('fcfMargin')
+    }
     if (Number.isFinite(latest.netDebt)) enriched.netDebt = latest.netDebt
     if (Number.isFinite(latest.currentRatio)) enriched.currentRatio = latest.currentRatio
+    if (Number.isFinite(latest.quickRatio)) enriched.quickRatio = latest.quickRatio
     if (Number.isFinite(latest.debtEquity)) enriched.debtEquity = latest.debtEquity
     if (Number.isFinite(latest.totalCash ?? latest.cashAndEquivalents)) enriched.cash = latest.totalCash ?? latest.cashAndEquivalents
     if (Number.isFinite(latest.totalDebt)) enriched.totalDebt = latest.totalDebt
     enriched.roe = finiteOrNull(ttm?.roeTtm)
+    if (Number.isFinite(ttm?.roicTtm)) {
+      enriched.roic = ttm.roicTtm
+      enriched.dataSources.roic = 'Calculated from SEC EDGAR TTM NOPAT and average invested capital'
+      if (!enriched.calculatedFields.includes('roic')) enriched.calculatedFields.push('roic')
+    }
     if (marketCap !== null && marketCap > 0 && reportedFcf !== null) {
       enriched.fcfYield = reportedFcf / marketCap
       enriched.dataSources.fcfYield = 'Calculated from SEC TTM free cash flow and Finnhub market capitalization'
@@ -325,6 +384,10 @@ export function enrichFundamentals(directFundamentals = {}, { periods = [], quot
   if (enriched.currentRatio === null || enriched.currentRatio === undefined) {
     enriched.currentRatio = finiteOrNull(latest.currentRatio)
     if (enriched.currentRatio !== null) enriched.calculatedFields.push('currentRatio')
+  }
+  if (enriched.quickRatio === null || enriched.quickRatio === undefined) {
+    enriched.quickRatio = finiteOrNull(latest.quickRatio)
+    if (enriched.quickRatio !== null) enriched.calculatedFields.push('quickRatio')
   }
   if (enriched.debtEquity === null || enriched.debtEquity === undefined) {
     enriched.debtEquity = finiteOrNull(latest.debtEquity)

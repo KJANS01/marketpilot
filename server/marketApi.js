@@ -21,6 +21,8 @@ const CACHE_TYPES = Object.freeze({
   secTickerDirectory: 'secTickerDirectory',
   secCompanyFacts: 'secCompanyFacts',
   news: 'news',
+  analystData: 'analystData',
+  coverage: 'coverage',
   symbolDirectory: 'symbolDirectory',
   marketStatus: 'marketStatus',
 })
@@ -46,8 +48,12 @@ const MARKET_GET_ROUTES = new Set([
   '/api/market/profile',
   '/api/market/fundamentals',
   '/api/market/earnings',
+  '/api/market/analyst',
+  '/api/market/coverage',
   '/api/market/financials',
   '/api/market/news',
+  '/api/market/analyst',
+  '/api/market/coverage',
   '/api/market/history',
 ])
 
@@ -917,7 +923,8 @@ export function createMarketApiServer({
       const value = metric(...keys)
       return value === null ? null : value / 100
     }
-    const marketCap = metric('marketCapitalization')
+    const marketCapMillions = metric('marketCapitalization')
+    const marketCap = marketCapMillions === null ? null : marketCapMillions * 1_000_000
     const cash = metric('cashAndCashEquivalentsQuarterly', 'cashAndCashEquivalentsAnnual')
     const debt = metric('totalDebtQuarterly', 'totalDebtAnnual')
     const trailingPe = metric('peTTM', 'peBasicExclExtraTTM')
@@ -928,10 +935,11 @@ export function createMarketApiServer({
       ...directory,
       price,
       dailyChangePercent: typeof quote.dp === 'number' && Number.isFinite(quote.dp) ? quote.dp / 100 : null,
-      marketCap: marketCap === null ? null : marketCap * 1_000_000,
-      enterpriseValue: marketCap === null || cash === null || debt === null ? null : marketCap * 1_000_000 + debt - cash,
-      trailingPe,
-      forwardPe: metric('peForward'),
+      marketCap,
+      enterpriseValue: marketCap === null || cash === null || debt === null ? null : marketCap + debt - cash,
+      trailingPe: Number.isFinite(trailingPe) && trailingPe > 0 ? trailingPe : null,
+      forwardPe: null,
+      providerForwardPe: metric('peForward'),
       peg: metric('pegRatio'),
       priceSales: metric('psTTM'),
       priceBook: metric('pbQuarterly', 'pbAnnual'),
@@ -940,9 +948,9 @@ export function createMarketApiServer({
       revenueGrowth: sec.revenueGrowth ?? percentMetric('revenueGrowthTTMYoy'),
       revenueGrowth3Y: sec.revenueGrowth3Y ?? percentMetric('revenueGrowth3Y'),
       revenueGrowth5Y: sec.revenueGrowth5Y ?? percentMetric('revenueGrowth5Y'),
-      epsGrowth: sec.epsGrowth ?? percentMetric('epsGrowthTTMYoy', 'earningsGrowthTTMYoy'),
-      epsGrowth3Y: sec.epsGrowth3Y ?? percentMetric('epsGrowth3Y'),
-      epsGrowth5Y: sec.epsGrowth5Y ?? percentMetric('epsGrowth5Y'),
+      epsGrowth: sec.epsGrowth ?? null,
+      epsGrowth3Y: sec.epsGrowth3Y ?? null,
+      epsGrowth5Y: sec.epsGrowth5Y ?? null,
       operatingIncomeGrowth: sec.operatingIncomeGrowth ?? percentMetric('operatingIncomeGrowthTTMYoy'),
       netIncomeGrowth: sec.netIncomeGrowth ?? percentMetric('netIncomeGrowthTTMYoy'),
       freeCashFlowGrowth: sec.freeCashFlowGrowth ?? percentMetric('freeCashFlowGrowthTTMYoy'),
@@ -954,7 +962,7 @@ export function createMarketApiServer({
       roic: percentMetric('roicTTM'),
       operatingCashFlow: sec.operatingCashFlow ?? metric('operatingCashFlowTTM', 'cashFlowFromOperationsTTM'),
       freeCashFlow: sec.freeCashFlow ?? metric('freeCashFlowTTM'),
-      fcfYield: sec.fcfYield ?? (marketCap > 0 && metric('freeCashFlowTTM') !== null ? metric('freeCashFlowTTM') / (marketCap * 1_000_000) : null),
+      fcfYield: sec.fcfYield ?? (marketCap > 0 && metric('freeCashFlowTTM') !== null ? metric('freeCashFlowTTM') / marketCap : null),
       cashConversion: sec.cashConversion ?? null,
       cash: sec.cash ?? cash,
       totalDebt: sec.totalDebt ?? debt,
@@ -1433,6 +1441,8 @@ export function createMarketApiServer({
       '/api/market/profile',
       '/api/market/fundamentals',
       '/api/market/earnings',
+      '/api/market/analyst',
+      '/api/market/coverage',
       '/api/market/financials',
       '/api/market/news',
       '/api/market/history',
@@ -1468,6 +1478,89 @@ export function createMarketApiServer({
       return cachedFetch(`earnings${suffix}`, CACHE_TYPES.earnings, async () => ({
         earnings: await fetchFinnhub('/stock/earnings', { symbol, limit: 4 }),
         calendar: await fetchFinnhub('/calendar/earnings', { from, to, symbol }),
+      }))
+    }
+    if (pathname === '/api/market/analyst') {
+      return cachedFetch(`analyst${suffix}`, CACHE_TYPES.analystData, async () => {
+        const checks = [
+          ['epsAnnual', '/stock/eps-estimate', { symbol, freq: 'annual' }],
+          ['epsQuarterly', '/stock/eps-estimate', { symbol, freq: 'quarterly' }],
+          ['revenueAnnual', '/stock/revenue-estimate', { symbol, freq: 'annual' }],
+          ['revenueQuarterly', '/stock/revenue-estimate', { symbol, freq: 'quarterly' }],
+          ['recommendations', '/stock/recommendation', { symbol }],
+          ['priceTarget', '/stock/price-target', { symbol }],
+          ['upgradesDowngrades', '/stock/upgrade-downgrade', { symbol }],
+          ['splits', '/stock/split', { symbol }],
+          ['dividends', '/stock/dividend2', { symbol }],
+          ['peers', '/stock/peers', { symbol }],
+        ]
+        const entries = await Promise.all(checks.map(async ([id, path, params]) => {
+          try {
+            const data = await fetchFinnhub(path, params)
+            const empty = (Array.isArray(data) && data.length === 0)
+              || (data && typeof data === 'object' && !Array.isArray(data) && Object.keys(data).length === 0)
+            return [id, {
+              status: empty ? 'EMPTY_VALID_RESPONSE' : 'AVAILABLE',
+              data: Array.isArray(data) ? data : (data ?? null),
+              provider: 'Finnhub',
+              asOfDate: new Date(now()).toISOString(),
+            }]
+          } catch (error) {
+            const status = error.status === 403 ? 'PLAN_RESTRICTED'
+              : error.code === 'RATE_LIMITED' ? 'RATE_LIMITED'
+                : error.code === 'INVALID_PROVIDER_RESPONSE' ? 'AMBIGUOUS'
+                  : 'PROVIDER_ERROR'
+            return [id, { status, data: null, provider: 'Finnhub', reason: status === 'PLAN_RESTRICTED'
+              ? 'The current Finnhub entitlement does not provide this endpoint.' : error.message }]
+          }
+        }))
+        const data = Object.fromEntries(entries)
+        const recommendationRows = data.recommendations.status === 'AVAILABLE'
+          ? (Array.isArray(data.recommendations.data) ? data.recommendations.data : [])
+          : []
+        data.recommendationConsensus = recommendationRows.map((row) => ({
+          period: row?.period ?? null,
+          strongBuy: Number.isFinite(row?.strongBuy) ? row.strongBuy : null,
+          buy: Number.isFinite(row?.buy) ? row.buy : null,
+          hold: Number.isFinite(row?.hold) ? row.hold : null,
+          sell: Number.isFinite(row?.sell) ? row.sell : null,
+          strongSell: Number.isFinite(row?.strongSell) ? row.strongSell : null,
+          source: 'Finnhub',
+          providerField: 'stock/recommendation',
+          status: 'ESTIMATED',
+        }))
+        data.unresolved = Object.entries(data)
+          .filter(([, value]) => value && typeof value === 'object' && ['PLAN_RESTRICTED', 'RATE_LIMITED', 'PROVIDER_ERROR', 'AMBIGUOUS', 'EMPTY_VALID_RESPONSE', 'UNAVAILABLE'].includes(value.status))
+          .map(([dataset, value]) => ({ dataset, status: value.status, reason: value.reason ?? 'No defensible values were returned.' }))
+        return { data, metadata: { provider: 'finnhub', timestamp: new Date(now()).toISOString() } }
+      })
+    }
+    if (pathname === '/api/market/coverage') {
+      return cachedFetch(`coverage${suffix}`, CACHE_TYPES.coverage, async () => ({
+        symbol,
+        timestamp: new Date(now()).toISOString(),
+        coverage: {
+          recommendations: 'SINGLE_SOURCE',
+          peers: 'SINGLE_SOURCE',
+          epsEstimates: 'PLAN_RESTRICTED',
+          revenueEstimates: 'PLAN_RESTRICTED',
+          priceTarget: 'PLAN_RESTRICTED',
+          splitHistory: 'PLAN_RESTRICTED',
+          dividendHistory: 'PLAN_RESTRICTED',
+        },
+        report: {
+          requiredMetricCount: 7,
+          verifiedCount: 0,
+          crossCheckedCount: 0,
+          singleSourceCount: 2,
+          calculatedCount: 0,
+          estimatedCount: 0,
+          ambiguousCount: 0,
+          disputedCount: 0,
+          unavailableCount: 0,
+          planRestrictedCount: 5,
+          providerErrorCount: 0,
+        },
       }))
     }
     if (pathname === '/api/market/financials') {

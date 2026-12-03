@@ -6,6 +6,7 @@ import { MarketDataError, marketDataService } from '../services/marketData/marke
 import { paperTradingService } from '../services/paperTradingService.js'
 import { TECHNICAL_METRICS } from '../services/stockAnalysisProfileService.js'
 import { createStockAnalysisRequestGuard, loadStockAnalysisData } from './stockAnalysisFinancials.js'
+import { buildCoverageReport } from '../analytics/dataCoverage.js'
 import './StockAnalysis.css'
 
 const RANGES = ['1D', '1W', '1M', '3M', '6M', '1Y', '5Y']
@@ -41,6 +42,7 @@ const FUNDAMENTAL_FIELDS = [
   { label: 'Gross margin', key: 'grossMargin', format: formatPercent },
   { label: 'Operating margin', key: 'operatingMargin', format: formatPercent },
   { label: 'Net margin', key: 'netMargin', format: formatPercent },
+  { label: 'FCF margin', key: 'fcfMargin', format: formatPercent },
   { label: 'ROE', key: 'roe', format: formatPercent },
   { label: 'ROA', key: 'roa', format: formatPercent },
   { label: 'ROIC', key: 'roic', format: formatPercent },
@@ -458,38 +460,61 @@ function PriceChart({
   )
 }
 
-function FundamentalGrid({ fundamentals, profile, currency, error, profileConfig }) {
+function FundamentalGrid({ fundamentals, currency, error, profileConfig }) {
   const enabledMetrics = new Set(profileConfig?.fundamentalMetrics ?? FUNDAMENTAL_FIELDS.map(({ key }) => key))
   const metricOrder = profileConfig?.fundamentalMetrics ?? FUNDAMENTAL_FIELDS.map(({ key }) => key)
   const fields = FUNDAMENTAL_FIELDS
     .filter((field) => enabledMetrics.has(field.key))
     .sort((left, right) => metricOrder.indexOf(left.key) - metricOrder.indexOf(right.key))
+  const groups = [
+    ['Valuation', ['marketCap', 'enterpriseValue', 'trailingPe', 'forwardPe', 'peg', 'priceSales', 'priceBook', 'evEbitda', 'fcfYield']],
+    ['Growth', ['revenueGrowth', 'epsGrowth', 'operatingIncomeGrowth', 'netIncomeGrowth', 'freeCashFlowGrowth', 'revenueGrowth3Y', 'revenueGrowth5Y', 'epsGrowth3Y', 'epsGrowth5Y']],
+    ['Profitability', ['grossMargin', 'operatingMargin', 'netMargin', 'fcfMargin', 'roe', 'roic']],
+    ['Financial health', ['cash', 'totalDebt', 'netDebt', 'debtEquity', 'currentRatio', 'quickRatio']],
+    ['Cash flow', ['operatingCashFlow', 'freeCashFlow', 'fcfMargin', 'fcfYield', 'cashConversion']],
+    ['Shareholder returns', ['dividendYield', 'dividendPayoutRatio', 'dividendGrowth5Y']],
+  ]
   return (
     <section className="stock-section">
-      <SectionHeading title="Key fundamentals" note="Provider values are optional; missing figures display as N/A." />
+      <SectionHeading title="Key fundamentals" note="Tables distinguish provider-reported and MarketPilot-calculated values." />
       {error && <p className="stock-inline-warning" role="status">{errorText(error)} Fundamental metrics may be incomplete.</p>}
       {!fundamentals && !error && <p className="stock-inline-warning" role="status">Fundamental data is unavailable.</p>}
-      <div className="stock-fundamentals-grid">
-        {fields.map((field) => {
-          const value = field.key === 'marketCap' && fundamentals?.marketCap == null
-            ? profile?.marketCap
-            : fundamentals?.[field.key]
+      <div className="stock-fundamental-tables">
+        {groups.map(([title, keys]) => {
+          const rows = fields.filter((field) => keys.includes(field.key))
+          if (!rows.length) return null
           return (
-            <article className="stock-metric-card" key={field.key}>
-              <span>{field.label}</span>
-              <strong>{field.format(value, currency)}</strong>
-              {profileConfig?.explanations?.fundamentals !== 'hidden' && <details className="stock-metric-definition" open={profileConfig?.explanations?.fundamentals === 'always'}>
-                <summary aria-label={`Definition: ${field.label}`}>Definition</summary>
-                <p>{FUNDAMENTAL_EXPLANATIONS[field.key] || 'Financial metric. Coverage and calculation conventions vary by provider.'}</p>
-                {fundamentals?.dataSources?.[field.key]
-                  ? <p><strong>Source:</strong> {fundamentals.dataSources[field.key]}</p>
-                  : fundamentals?.calculatedFields?.includes(field.key)
-                    ? <p><strong>Calculated from reported financial statements.</strong></p>
-                  : value == null
-                    ? <p><strong>Unavailable:</strong> {fundamentals?.dataUnavailableReasons?.[field.key] || 'A direct provider value or sufficient underlying reported inputs are unavailable.'}</p>
-                    : <p><strong>Source:</strong> Finnhub direct metric or profile/quote data.</p>}
-              </details>}
-            </article>
+            <div className="stock-fundamental-table-wrap" key={title}>
+              <h3>{title}</h3>
+              <table className="stock-fundamental-table">
+                <thead><tr><th scope="col">Metric</th><th scope="col">Current</th><th scope="col">Status</th></tr></thead>
+                <tbody>{rows.map((field) => {
+                  const value = field.key === 'marketCap'
+                    ? fundamentals?.canonicalMarketCap?.value ?? fundamentals?.marketCap ?? null
+                    : fundamentals?.[field.key]
+                  const calculated = fundamentals?.calculatedFields?.includes(field.key)
+                  const reason = fundamentals?.dataUnavailableReasons?.[field.key]
+                  const status = calculated ? 'Calculated' : value == null ? 'Unavailable' : 'Reported'
+                  return (
+                    <tr key={field.key}>
+                      <th scope="row">
+                        {field.label}
+                        {profileConfig?.explanations?.fundamentals !== 'hidden' && (
+                          <details className="stock-metric-definition">
+                            <summary aria-label={`Definition: ${field.label}`}>i</summary>
+                            <p>{FUNDAMENTAL_EXPLANATIONS[field.key] || 'Financial metric. Coverage and calculation conventions vary by provider.'}</p>
+                            {fundamentals?.dataSources?.[field.key] && <p><strong>Source:</strong> {fundamentals.dataSources[field.key]}</p>}
+                            {reason && <p><strong>Reason:</strong> {reason}</p>}
+                          </details>
+                        )}
+                      </th>
+                      <td title={reason || undefined}>{field.format(value, currency)}</td>
+                      <td><span className={`stock-value-status ${status.toLowerCase()}`}>{status}</span></td>
+                    </tr>
+                  )
+                })}</tbody>
+              </table>
+            </div>
           )
         })}
       </div>
@@ -798,41 +823,64 @@ function AnalysisPanel({ analysis, options = {}, showSnapshot = true, showFactor
   )
 }
 
-function CompanyAndEarnings({ profile, earnings, profileError, earningsError, currency, showCompany = true, showEarnings = true }) {
+function EarningsSection({ earnings, analyst, coverage, error, currency }) {
   return (
-    <section className="stock-company-grid">
-      {showCompany && <article className="stock-card stock-company-card">
-        <SectionHeading title="Company profile" />
-        {profile ? (
-          <>
-            <p className="stock-profile-description">{profile.description || 'Company description is not available.'}</p>
-            <dl className="stock-company-facts">
-              <div><dt>Industry</dt><dd>{profile.industry || 'N/A'}</dd></div>
-              <div><dt>Sector</dt><dd>{profile.sector || 'N/A'}</dd></div>
-              <div><dt>Market capitalization</dt><dd>{formatMoney(profile.marketCap, currency, true)}</dd></div>
-              <div><dt>Exchange</dt><dd>{profile.exchange || 'N/A'}</dd></div>
-            </dl>
-          </>
-        ) : <p className="stock-inline-warning">{profileError ? errorText(profileError) : 'Company profile is unavailable.'}</p>}
-      </article>}
-      {showEarnings && <article className="stock-card stock-earnings-card">
-        <SectionHeading title="Recent earnings" note="Missing provider fields display as N/A." />
-        {earnings ? (
-          <>
-            <div className="stock-earnings-heading"><strong>{earnings.latestQuarter || 'Latest quarter: N/A'}</strong><span>{earnings.reportDate || 'Report date: N/A'}</span></div>
-            <dl className="stock-earnings-facts">
-              <div>
-                <dt>Reported EPS</dt>
-                <dd><span>Actual {formatMoney(earnings.epsActual, currency)}</span><span>Estimate {formatMoney(earnings.epsEstimate, currency)}</span></dd>
-              </div>
-              <div><dt>EPS surprise</dt><dd>{formatMoney(earnings.epsSurprise, currency)}</dd></div>
-              <div><dt>Revenue actual</dt><dd>{formatMoney(earnings.revenueActual, currency, true)}</dd></div>
-              <div><dt>Revenue estimate</dt><dd>{formatMoney(earnings.revenueEstimate, currency, true)}</dd></div>
-              <div><dt>Next earnings date</dt><dd>{earnings.nextEarningsDate || 'N/A'}</dd></div>
-            </dl>
-          </>
-        ) : <p className="stock-inline-warning">{earningsError ? errorText(earningsError) : 'Earnings information is unavailable.'}</p>}
-      </article>}
+    <section className="stock-section">
+      <SectionHeading title="Earnings" note="Reported values and estimated calendar values remain separate." />
+      {error && <p className="stock-inline-warning" role="status">{errorText(error)}</p>}
+      {earnings ? (
+        <>
+        <article className="stock-card stock-earnings-card">
+          <div className="stock-earnings-heading">
+            <strong>{earnings.latestQuarter || 'Latest reported event: N/A'}</strong>
+            <span>{earnings.providerPeriod ? `Provider period: ${earnings.providerPeriod}` : 'Provider period: N/A'}</span>
+          </div>
+          <dl className="stock-earnings-facts">
+            <div><dt>Actual EPS</dt><dd>{formatMoney(earnings.epsActual, currency)}</dd></div>
+            <div><dt>Estimated EPS</dt><dd>{formatMoney(earnings.epsEstimate, currency)}</dd></div>
+            <div><dt>EPS surprise</dt><dd>{formatMoney(earnings.epsSurprise, currency)}</dd></div>
+            <div><dt>Actual revenue</dt><dd>{formatMoney(earnings.revenueActual, currency, true)}</dd></div>
+            <div><dt>Estimated revenue</dt><dd>{formatMoney(earnings.revenueEstimate, currency, true)}</dd></div>
+            <div><dt>Fiscal quarter end</dt><dd>{earnings.dateFields?.fiscalQuarterEnd || 'N/A — fiscal period mapping is ambiguous'}</dd></div>
+            <div><dt>Earnings announcement</dt><dd>{earnings.dateFields?.earningsAnnouncementDate || 'N/A — provider report date is not verified'}</dd></div>
+            <div><dt>Upcoming estimated earnings</dt><dd>{earnings.dateFields?.upcomingEstimatedDate ? `Estimated · ${earnings.dateFields.upcomingEstimatedDate}` : 'N/A — no future calendar date'}</dd></div>
+          </dl>
+        </article>
+        <div className="stock-analyst-section">
+          <SectionHeading title="Analyst expectations" note="Forward-looking data is never presented as reported financials." />
+          <div className="stock-fundamental-tables">
+            <div className="stock-fundamental-table-wrap">
+              <h3>Recommendation consensus</h3>
+              {analyst?.recommendationConsensus?.length ? (
+                <table className="stock-fundamental-table">
+                  <thead><tr><th scope="col">Period</th><th scope="col">Strong Buy</th><th scope="col">Buy</th><th scope="col">Hold</th><th scope="col">Sell</th><th scope="col">Strong Sell</th></tr></thead>
+                  <tbody>{analyst.recommendationConsensus.map((row) => (
+                    <tr key={row.period}><th scope="row">{row.period}</th><td>{row.strongBuy ?? 'N/A'}</td><td>{row.buy ?? 'N/A'}</td><td>{row.hold ?? 'N/A'}</td><td>{row.sell ?? 'N/A'}</td><td>{row.strongSell ?? 'N/A'}</td></tr>
+                  ))}</tbody>
+                </table>
+              ) : <p className="stock-financial-empty">N/A — no recommendation consensus returned.</p>}
+            </div>
+            <div className="stock-fundamental-table-wrap">
+              <h3>Forward estimates and coverage</h3>
+              <table className="stock-fundamental-table">
+                <tbody>
+                  <tr><th scope="row">Annual EPS consensus</th><td>{analyst?.epsAnnual?.status === 'PLAN_RESTRICTED' ? 'N/A — plan restricted' : 'N/A'}</td></tr>
+                  <tr><th scope="row">Annual revenue consensus</th><td>{analyst?.revenueAnnual?.status === 'PLAN_RESTRICTED' ? 'N/A — plan restricted' : 'N/A'}</td></tr>
+                  <tr><th scope="row">Price target</th><td>{analyst?.priceTarget?.status === 'PLAN_RESTRICTED' ? 'N/A — plan restricted' : 'N/A'}</td></tr>
+                  <tr><th scope="row">Split history</th><td>{analyst?.splits?.status === 'PLAN_RESTRICTED' ? 'N/A — plan restricted' : 'N/A'}</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+          {coverage?.unresolvedMetrics?.length > 0 && (
+            <details className="stock-metric-definition">
+              <summary>Data coverage: {coverage.requiredMetricCount} metrics</summary>
+              <p>{coverage.unresolvedMetrics.length} unresolved metrics; correctness takes precedence over completeness.</p>
+            </details>
+          )}
+        </div>
+        </>
+      ) : <p className="stock-financial-empty">Earnings information is unavailable.</p>}
     </section>
   )
 }
@@ -999,6 +1047,7 @@ function StockAnalysis({
   const profile = stockData?.profile?.data ?? null
   const fundamentals = stockData?.fundamentals?.data ?? null
   const earnings = stockData?.earnings?.data ?? null
+  const analyst = stockData?.analyst?.data ?? null
   const annualFinancials = stockData?.annualFinancials?.data ?? EMPTY_ARRAY
   const quarterlyFinancials = stockData?.quarterlyFinancials?.data ?? EMPTY_ARRAY
   const calculatedPeriods = useMemo(
@@ -1013,6 +1062,14 @@ function StockAnalysis({
     }),
     [fundamentals, calculatedPeriods, quote, earnings],
   )
+  const coverageReport = useMemo(() => buildCoverageReport({
+    profile,
+    quote,
+    fundamentals: enrichedFundamentals,
+    annualFinancials,
+    earnings,
+    analyst,
+  }), [profile, quote, enrichedFundamentals, annualFinancials, earnings, analyst])
   const news = Array.isArray(stockData?.news?.data)
     ? stockData.news.data.filter((item) => typeof item?.headline === 'string')
     : []
@@ -1144,11 +1201,10 @@ function StockAnalysis({
         showFactors={section === 'factors'}
       />
     )
-    if (section === 'fundamentals') return <FundamentalGrid key={section} fundamentals={enrichedFundamentals} profile={profile} currency={currency} error={stockData?.errors?.fundamentals} profileConfig={profileConfig} />
+    if (section === 'fundamentals') return <FundamentalGrid key={section} fundamentals={enrichedFundamentals} currency={currency} error={stockData?.errors?.fundamentals} profileConfig={profileConfig} />
     if (section === 'financials') return <FinancialStatementResults key={section} annualFinancials={annualFinancials} quarterlyFinancials={quarterlyFinancials} annualError={stockData?.errors?.annualFinancials} quarterlyError={stockData?.errors?.quarterlyFinancials} annualMetadata={stockData?.annualFinancials?.metadata} quarterlyMetadata={stockData?.quarterlyFinancials?.metadata} currency={currency} options={financialOptions} financialRows={profileConfig?.financialRows} />
     if (section === 'technicals') return <TechnicalGrid key={section} readings={technicalReadings} indicators={indicators} error={indicatorError} stale={indicatorStale} currency={currency} profileConfig={profileConfig} />
-    if (section === 'company') return <CompanyAndEarnings key={section} profile={profile} earnings={earnings} profileError={stockData?.errors?.profile} earningsError={stockData?.errors?.earnings} currency={currency} showCompany showEarnings={false} />
-    if (section === 'earnings') return <CompanyAndEarnings key={section} profile={profile} earnings={earnings} profileError={stockData?.errors?.profile} earningsError={stockData?.errors?.earnings} currency={currency} showCompany={false} showEarnings />
+    if (section === 'earnings') return <EarningsSection key={section} earnings={earnings} analyst={analyst} coverage={coverageReport} error={stockData?.errors?.earnings} currency={currency} />
     if (section === 'news') return <NewsSection key={section} news={news} metadata={stockData?.news?.metadata || metadata} error={stockData?.errors?.news} options={profileConfig?.news} />
     return null
   }
